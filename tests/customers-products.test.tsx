@@ -59,15 +59,14 @@ describe('Phase 2 Customers & Products Desktop Workflows', () => {
     useWorkspaceStore.setState({ activeRoute: 'products' });
     render(<App />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /\+ Add Product/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Add Product/i }));
     const dialog = await screen.findByRole('dialog');
 
     fireEvent.change(within(dialog).getByLabelText(/Product Name/i), {
       target: { value: 'Bandhani Dupatta' },
     });
-    fireEvent.change(within(dialog).getByLabelText(/Unit of Measurement/i), {
-      target: { value: 'pcs' },
-    });
+    fireEvent.click(within(dialog).getByRole('combobox', { name: /Unit of Measurement/i }));
+    fireEvent.click(await within(document.body).findByRole('option', { name: /PCS/i }));
     fireEvent.change(within(dialog).getByLabelText(/Default Selling Rate/i), {
       target: { value: '450' },
     });

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { AlertCircle, Edit3, Plus, RotateCcw, Trash2, Wallet, X } from 'lucide-react';
 import { formatCurrency, paiseToRupees, rupeesToPaise } from '@/domain/currency';
@@ -15,6 +15,7 @@ import { useLanguage } from '@/localization';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { ExpenseRecord } from '@/types/billing';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { DatePicker, DateRangePicker } from '@/components/ui/DatePicker';
 
 export function ExpensesPage() {
   const { t } = useLanguage();
@@ -39,6 +40,8 @@ export function ExpensesPage() {
 
   const {
     register,
+    control,
+    setValue,
     handleSubmit,
     reset,
     formState: { errors, isSubmitting },
@@ -46,6 +49,8 @@ export function ExpensesPage() {
     resolver: zodResolver(expenseFormSchema),
     defaultValues: { expense_date: formatLocalDate(new Date()), amount_rupees: 0 },
   });
+
+  const watchedExpenseDate = useWatch({ control, name: 'expense_date' }) || formatLocalDate(new Date());
 
   const totalPaise = useMemo(
     () => expenses.reduce((sum, exp) => sum + exp.amount, 0),
@@ -124,24 +129,16 @@ export function ExpensesPage() {
       {/* Filters + Total Banner */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
         <div className="md:col-span-7 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] px-4 py-3 text-xs">
-          <label className="flex items-center gap-1.5">
-            <span className="text-[var(--shayona-text-secondary)]">{t.expenses.fromDate}</span>
-            <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-1.5"
-            />
-          </label>
-          <label className="flex items-center gap-1.5">
-            <span className="text-[var(--shayona-text-secondary)]">{t.expenses.toDate}</span>
-            <input
-              type="date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-1.5"
-            />
-          </label>
+          <DateRangePicker
+            startDate={fromDate}
+            endDate={toDate}
+            startLabel={t.expenses.fromDate}
+            endLabel={t.expenses.toDate}
+            onChange={(s, e) => {
+              setFromDate(s);
+              setToDate(e);
+            }}
+          />
           {(fromDate || toDate) && (
             <button
               type="button"
@@ -149,7 +146,7 @@ export function ExpensesPage() {
                 setFromDate('');
                 setToDate('');
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--shayona-border)] px-2.5 py-1.5 font-medium hover:bg-[var(--shayona-surface-subtle)]"
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--shayona-border)] px-2.5 py-2 font-medium hover:bg-[var(--shayona-surface-subtle)] cursor-pointer"
             >
               <RotateCcw className="h-3 w-3" />
               {t.expenses.clearFilters}
@@ -275,11 +272,12 @@ export function ExpensesPage() {
                 >
                   {t.expenses.dateLabel}
                 </label>
-                <input
+                <DatePicker
                   id="expense-date-input"
-                  type="date"
-                  {...register('expense_date')}
-                  className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--shayona-accent)]"
+                  ariaLabel={t.expenses.dateLabel}
+                  value={watchedExpenseDate}
+                  allowClear={false}
+                  onChange={(val) => setValue('expense_date', val, { shouldValidate: true })}
                 />
                 {errors.expense_date && (
                   <p className="mt-1 text-xs text-[var(--shayona-baki)]">

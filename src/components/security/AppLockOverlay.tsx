@@ -1,6 +1,8 @@
 import { FormEvent, useState } from 'react';
 import { AlertCircle, KeyRound, Lock } from 'lucide-react';
 import logoHorizontal from '@/assets/logo-horizontal.png';
+import { Button } from '@/components/ui/Button';
+import { Dropdown } from '@/components/ui/Dropdown';
 import { useLanguage } from '@/localization';
 import { dbService } from '@/services/db.service';
 import { useWorkspaceStore } from '@/store/workspaceStore';
@@ -50,7 +52,7 @@ export function AppLockOverlay({ shopName, operators }: AppLockOverlayProps) {
       aria-modal="true"
       aria-labelledby="app-lock-title"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-7 shadow-xl">
+      <div className="shayona-popup-enter w-full max-w-md rounded-2xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-7 shadow-[var(--shayona-shadow-popup)]">
         <div className="flex flex-col items-center text-center mb-6">
           <img
             src={logoHorizontal}
@@ -77,18 +79,16 @@ export function AppLockOverlay({ shopName, operators }: AppLockOverlayProps) {
               >
                 {t.security.selectOperatorLabel}
               </label>
-              <select
+              <Dropdown
                 id="lock-operator-select"
+                ariaLabel={t.security.selectOperatorLabel}
                 value={resolvedOperatorId}
-                onChange={(e) => setSelectedOperatorId(e.target.value)}
-                className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-3 py-2 text-sm"
-              >
-                {operators.map((op) => (
-                  <option key={op.id} value={op.id}>
-                    {op.displayName} ({op.role})
-                  </option>
-                ))}
-              </select>
+                options={operators.map((op) => ({
+                  value: op.id,
+                  label: `${op.displayName} (${op.role})`,
+                }))}
+                onChange={setSelectedOperatorId}
+              />
             </div>
           )}
 
@@ -120,14 +120,16 @@ export function AppLockOverlay({ shopName, operators }: AppLockOverlayProps) {
             </div>
           )}
 
-          <button
+          <Button
             type="submit"
+            variant="primary"
+            size="lg"
+            icon={<KeyRound className="h-4 w-4" />}
             disabled={verifying || !pin.trim()}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--shayona-accent)] py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
+            className="w-full"
           >
-            <KeyRound className="h-4 w-4" />
             {verifying ? t.security.verifying : t.security.unlockBtn}
-          </button>
+          </Button>
         </form>
       </div>
     </div>

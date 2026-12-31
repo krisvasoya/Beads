@@ -17,6 +17,9 @@ import { useLanguage } from '@/localization';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { InvoiceDetailRecord } from '@/types/billing';
 import { RecordPaymentModal } from '@/components/invoices/RecordPaymentModal';
+import { Card } from '@/components/ui/Card';
+import { DateRangePicker } from '@/components/ui/DatePicker';
+import { Dropdown } from '@/components/ui/Dropdown';
 
 interface InvoicesPageProps {
   onPrintInvoice: (invoice: InvoiceDetailRecord) => void;
@@ -349,7 +352,7 @@ export function InvoicesPage({ onPrintInvoice }: InvoicesPageProps) {
       </div>
 
       {/* Filters */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-4">
+      <Card padding="sm" className="grid grid-cols-1 gap-3 p-4 md:grid-cols-12">
         <div className="md:col-span-4 relative">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--shayona-text-muted)]" />
           <input
@@ -357,50 +360,49 @@ export function InvoicesPage({ onPrintInvoice }: InvoicesPageProps) {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t.invoices.searchPlaceholder}
-            className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] pl-9 pr-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--shayona-accent)]"
+            className="w-full rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-input)] pl-9 pr-3 py-2 text-xs text-[var(--shayona-text)] placeholder:text-[var(--shayona-text-muted)]"
           />
         </div>
 
         <div className="md:col-span-2">
-          <select
-            aria-label={t.invoices.allParties}
+          <Dropdown
+            size="sm"
+            ariaLabel={t.invoices.allParties}
             value={partyFilter}
-            onChange={(e) => setPartyFilter(e.target.value as 'ALL' | 'CUSTOMER' | 'BUYER')}
-            className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-3 py-2 text-xs"
-          >
-            <option value="ALL">{t.invoices.allParties}</option>
-            <option value="CUSTOMER">{t.invoices.customersOnly}</option>
-            <option value="BUYER">{t.invoices.buyersOnly}</option>
-          </select>
+            options={[
+              { value: 'ALL', label: t.invoices.allParties },
+              { value: 'CUSTOMER', label: t.invoices.customersOnly },
+              { value: 'BUYER', label: t.invoices.buyersOnly },
+            ]}
+            onChange={(val) => setPartyFilter(val as 'ALL' | 'CUSTOMER' | 'BUYER')}
+          />
         </div>
 
         <div className="md:col-span-2">
-          <select
-            aria-label={t.invoices.allStatuses}
+          <Dropdown
+            size="sm"
+            ariaLabel={t.invoices.allStatuses}
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'PAID' | 'BAKI')}
-            className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-3 py-2 text-xs"
-          >
-            <option value="ALL">{t.invoices.allStatuses}</option>
-            <option value="BAKI">{t.invoices.bakiOnly}</option>
-            <option value="PAID">{t.invoices.paidOnly}</option>
-          </select>
+            options={[
+              { value: 'ALL', label: t.invoices.allStatuses },
+              { value: 'BAKI', label: t.invoices.bakiOnly },
+              { value: 'PAID', label: t.invoices.paidOnly },
+            ]}
+            onChange={(val) => setStatusFilter(val as 'ALL' | 'PAID' | 'BAKI')}
+          />
         </div>
 
-        <div className="md:col-span-4 flex items-center gap-2">
-          <input
-            type="date"
-            aria-label={t.invoices.fromDate}
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            className="flex-1 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-2 text-xs"
-          />
-          <input
-            type="date"
-            aria-label={t.invoices.toDate}
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            className="flex-1 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-2 text-xs"
+        <div className="md:col-span-4 flex flex-wrap items-center gap-2">
+          <DateRangePicker
+            startDate={startDate}
+            endDate={endDate}
+            startLabel={t.invoices.fromDate}
+            endLabel={t.invoices.toDate}
+            onChange={(s, e) => {
+              setStartDate(s);
+              setEndDate(e);
+            }}
+            className="flex-1"
           />
           {(searchQuery || partyFilter !== 'ALL' || statusFilter !== 'ALL' || startDate || endDate) && (
             <button
@@ -412,14 +414,14 @@ export function InvoicesPage({ onPrintInvoice }: InvoicesPageProps) {
                 setStartDate('');
                 setEndDate('');
               }}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--shayona-border)] px-2.5 py-2 text-xs font-medium hover:bg-[var(--shayona-surface-subtle)]"
+              className="inline-flex items-center gap-1 rounded-xl border border-[var(--shayona-border)] px-2.5 py-2 text-xs font-medium hover:bg-[var(--shayona-surface-subtle)] cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               {t.invoices.clearFilters}
             </button>
           )}
         </div>
-      </div>
+      </Card>
 
       {isError ? (
         <div className="rounded-xl border border-[var(--shayona-baki-border)] bg-[var(--shayona-baki-bg)] p-5 text-sm text-[var(--shayona-baki)] flex items-center justify-between">

@@ -1,4 +1,3 @@
-import { amountInWords } from './numberToWords';
 import { formatPhoneDisplay } from './phone';
 import { AppLanguage, InvoiceDetailRecord, ShopProfile } from '@/types/billing';
 
@@ -40,8 +39,6 @@ export interface PrintableInvoiceModel {
   billedToLabel: string;
   partyName: string;
   partyPhone: string;
-  statusLabel: string;
-  statusValue: 'PAID' | 'BAKI DUE';
   items: {
     index: number;
     description: string;
@@ -50,10 +47,6 @@ export interface PrintableInvoiceModel {
     amountPaise: number;
   }[];
   grandTotalPaise: number;
-  paidAmountPaise: number;
-  remainingAmountPaise: number;
-  wordsEn: string;
-  amountInWordsLabel: string;
   notes: string;
   thankYouText: string;
   signatoryLabel: string;
@@ -61,7 +54,8 @@ export interface PrintableInvoiceModel {
 
 /**
  * Builds the customer-facing printable invoice view model.
- * Strictly English-only regardless of active application UI language.
+ * Strictly English-only and displays Grand Total ONLY in the bill summary
+ * (omits Paid Amount, Remaining Balance Due, and Amount in Words from paper output).
  */
 export function buildPrintableInvoiceModel(
   invoice: InvoiceDetailRecord,
@@ -69,8 +63,6 @@ export function buildPrintableInvoiceModel(
   _appLanguage?: AppLanguage,
 ): PrintableInvoiceModel {
   void _appLanguage;
-  const grandTotalRupees = invoice.totalAmount / 100;
-  const wordsEn = amountInWords(grandTotalRupees, 'en');
 
   return {
     title: 'INVOICE',
@@ -83,8 +75,6 @@ export function buildPrintableInvoiceModel(
     billedToLabel: 'BILLED TO',
     partyName: invoice.partyName,
     partyPhone: invoice.partyPhone ? formatPhoneDisplay(invoice.partyPhone) : '',
-    statusLabel: 'Status',
-    statusValue: invoice.remainingAmount <= 0 ? 'PAID' : 'BAKI DUE',
     items: invoice.items.map((item, idx) => ({
       index: idx + 1,
       description: item.itemName,
@@ -93,10 +83,6 @@ export function buildPrintableInvoiceModel(
       amountPaise: item.amount,
     })),
     grandTotalPaise: invoice.totalAmount,
-    paidAmountPaise: invoice.paidAmount,
-    remainingAmountPaise: invoice.remainingAmount,
-    wordsEn,
-    amountInWordsLabel: 'Amount in Words (EN)',
     notes: (invoice.notes || '').trim(),
     thankYouText: 'Thank you for your business!',
     signatoryLabel: 'AUTHORIZED SIGNATORY',

@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
+import { DatePicker } from '@/components/ui/DatePicker';
 import { formatCurrency, paiseToRupees, rupeesToPaise } from '@/domain/currency';
 import { formatLocalDate } from '@/domain/dateUtils';
 import { recordPaymentSchema, RecordPaymentFormValues } from '@/domain/validation';
@@ -32,6 +33,7 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
 
   const {
     register,
+    control,
     handleSubmit,
     setValue,
     formState: { errors, isSubmitting },
@@ -43,6 +45,8 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
       notes: '',
     },
   });
+
+  const watchedPaymentDate = useWatch({ control, name: 'payment_date' }) || formatLocalDate(new Date());
 
   if (!invoice) return null;
 
@@ -167,11 +171,12 @@ export function RecordPaymentModal({ invoice, onClose, onSuccess }: RecordPaymen
             >
               {t.payments.dateLabel}
             </label>
-            <input
+            <DatePicker
               id="payment-date-input"
-              type="date"
-              {...register('payment_date')}
-              className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--shayona-accent)]"
+              ariaLabel={t.payments.dateLabel}
+              value={watchedPaymentDate}
+              allowClear={false}
+              onChange={(val) => setValue('payment_date', val, { shouldValidate: true })}
             />
             {errors.payment_date && (
               <p className="mt-1 text-xs text-[var(--shayona-baki)]">

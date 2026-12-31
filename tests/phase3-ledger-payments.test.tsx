@@ -83,8 +83,9 @@ describe('Phase 3 Invoices, Payments, Buyers, Expenses & Dashboard Integration',
     expect(await screen.findByText('#INV-0001')).toBeInTheDocument();
     expect(screen.getByText('#INV-0002')).toBeInTheDocument();
 
-    // Filter to Pending Baki only
-    fireEvent.change(screen.getByLabelText('All Statuses'), { target: { value: 'BAKI' } });
+    // Filter to Pending Baki only via Portal Dropdown
+    fireEvent.click(screen.getByRole('combobox', { name: 'All Statuses' }));
+    fireEvent.click(await within(document.body).findByRole('option', { name: /Pending Baki/i }));
     await waitFor(() => {
       expect(screen.getByText('#INV-0001')).toBeInTheDocument();
       expect(screen.queryByText('#INV-0002')).not.toBeInTheDocument();
@@ -92,7 +93,7 @@ describe('Phase 3 Invoices, Payments, Buyers, Expenses & Dashboard Integration',
 
     // Open INV-0001 Detail & Record ₹350 partial payment
     fireEvent.click(screen.getByRole('button', { name: '#INV-0001' }));
-    const recordBtn = await screen.findByRole('button', { name: /\+ Record Payment/i });
+    const recordBtn = await screen.findByRole('button', { name: /Record Payment/i });
     fireEvent.click(recordBtn);
 
     const payDialog = await screen.findByRole('dialog');
@@ -121,11 +122,9 @@ describe('Phase 3 Invoices, Payments, Buyers, Expenses & Dashboard Integration',
       expect(text).toContain('BILLED TO');
       expect(text).toContain('Grand Total');
       expect(text).toContain('₹1,000.00');
-      expect(text).toContain('Paid Amount');
-      expect(text).toContain('₹600.00');
-      expect(text).toContain('Remaining Balance Due');
-      expect(text).toContain('₹400.00');
-      expect(text).toContain('One Thousand Rupees Only');
+      expect(text).not.toContain('Paid Amount');
+      expect(text).not.toContain('Remaining Balance Due');
+      expect(text).not.toContain('Amount in Words');
       expect(text).toContain('Thank you for your business!');
       expect(text).toContain('AUTHORIZED SIGNATORY');
       expect(text).not.toMatch(/[\u0A80-\u0AFF]/);
@@ -150,11 +149,11 @@ describe('Phase 3 Invoices, Payments, Buyers, Expenses & Dashboard Integration',
     fireEvent.click(screen.getByRole('button', { name: /^Buyers$/i }));
     const buyerBtn = await screen.findByRole('button', { name: /^Ambika Traders/i });
     fireEvent.click(buyerBtn);
-    expect(await screen.findByRole('button', { name: /\+ Bill This Buyer/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Bill This Buyer/i })).toBeInTheDocument();
 
     // Open Expenses screen & create an expense
     fireEvent.click(screen.getByRole('button', { name: /^Expenses$/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /\+ Add Expense/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Add Expense/i }));
     const expDialog = await screen.findByRole('dialog');
     fireEvent.change(within(expDialog).getByLabelText(/Amount \(₹\)/i), {
       target: { value: '275' },

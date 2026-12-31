@@ -1,7 +1,11 @@
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { AlertCircle, Edit3, Package, Plus, Search, Trash2, X } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { Dropdown, DropdownOption } from '@/components/ui/Dropdown';
+import { TableSkeleton } from '@/components/ui/Skeleton';
 import { formatCurrency, paiseToRupees, rupeesToPaise } from '@/domain/currency';
 import { productFormSchema, ProductFormValues } from '@/domain/validation';
 import {
@@ -14,6 +18,16 @@ import { useLanguage } from '@/localization';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { ProductRecord } from '@/types/billing';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+
+const PRODUCT_UNIT_PRESETS: DropdownOption[] = [
+  { value: 'PCS', label: 'PCS', description: 'Pieces / Units' },
+  { value: 'KG', label: 'KG', description: 'Kilograms' },
+  { value: 'GM', label: 'GM', description: 'Grams' },
+  { value: 'MTR', label: 'MTR', description: 'Meters' },
+  { value: 'BOX', label: 'BOX', description: 'Boxes / Cartons' },
+  { value: 'LTR', label: 'LTR', description: 'Liters' },
+  { value: 'BAG', label: 'BAG', description: 'Bags / Sacks' },
+];
 
 export function ProductsPage() {
   const { t } = useLanguage();
@@ -35,18 +49,30 @@ export function ProductsPage() {
 
   const {
     register,
+    control,
+    setValue,
     handleSubmit,
     reset,
     formState: { errors, isSubmitting },
   } = useForm<ProductFormValues>({
     resolver: zodResolver(productFormSchema),
-    defaultValues: { name: '', unit: 'pcs', selling_rate_rupees: 0, description: '' },
+    defaultValues: { name: '', unit: 'PCS', selling_rate_rupees: 0, description: '' },
   });
+
+  const watchedUnit = useWatch({ control, name: 'unit' }) || 'PCS';
+  const normalizedUnitValue =
+    PRODUCT_UNIT_PRESETS.find((o) => o.value.toLowerCase() === watchedUnit.toLowerCase())?.value ??
+    watchedUnit;
+  const unitOptions: DropdownOption[] = PRODUCT_UNIT_PRESETS.some(
+    (o) => o.value === normalizedUnitValue,
+  )
+    ? PRODUCT_UNIT_PRESETS
+    : [...PRODUCT_UNIT_PRESETS, { value: normalizedUnitValue, label: normalizedUnitValue }];
 
   const openAddModal = () => {
     setActionError(null);
     setEditingProduct(null);
-    reset({ name: '', unit: 'pcs', selling_rate_rupees: 0, description: '' });
+    reset({ name: '', unit: 'PCS', selling_rate_rupees: 0, description: '' });
     setModalMode('add');
   };
 
@@ -100,21 +126,21 @@ export function ProductsPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] px-5 py-3.5">
+      <Card className="flex flex-wrap items-center justify-between gap-3 px-5 py-4" padding="none">
         <div>
           <h1 className="text-lg font-bold">{t.products.title}</h1>
           <p className="text-xs text-[var(--shayona-text-secondary)]">{t.products.subtitle}</p>
         </div>
 
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="md"
+          icon={<Plus className="h-3.5 w-3.5" />}
           onClick={openAddModal}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--shayona-accent)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
         >
-          <Plus className="h-3.5 w-3.5" />
           {t.products.addProductBtn}
-        </button>
-      </div>
+        </Button>
+      </Card>
 
       {actionError && (
         <div
@@ -133,42 +159,43 @@ export function ProductsPage() {
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder={t.products.searchPlaceholder}
-          className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface)] pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--shayona-accent)]"
+          className="w-full rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] pl-9 pr-3 py-2 text-sm text-[var(--shayona-text)] placeholder:text-[var(--shayona-text-muted)]"
         />
       </div>
 
       {isLoading ? (
-        <div className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-10 text-center text-sm text-[var(--shayona-text-secondary)]">
-          {t.common.loading}
-        </div>
+        <TableSkeleton rows={5} />
       ) : isError ? (
         <div className="rounded-xl border border-[var(--shayona-baki-border)] bg-[var(--shayona-baki-bg)] p-6 text-center text-sm text-[var(--shayona-baki)]">
           <p>{error instanceof Error ? error.message : 'Failed to load products.'}</p>
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => void refetch()}
-            className="mt-3 rounded-lg border border-[var(--shayona-baki-border)] px-3 py-1.5 text-xs font-semibold"
+            className="mt-3"
           >
             {t.common.retry}
-          </button>
+          </Button>
         </div>
       ) : products.length === 0 ? (
-        <div className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-12 text-center">
+        <Card padding="lg" className="text-center">
           <Package className="mx-auto h-10 w-10 text-[var(--shayona-text-muted)]" />
           <h2 className="mt-3 text-base font-bold">{t.products.emptyTitle}</h2>
           <p className="mt-1 text-sm text-[var(--shayona-text-secondary)]">
             {t.products.emptySubtitle}
           </p>
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="md"
+            icon={<Plus className="h-3.5 w-3.5" />}
             onClick={openAddModal}
-            className="mt-4 rounded-lg bg-[var(--shayona-accent)] px-4 py-2 text-xs font-semibold text-white"
+            className="mt-4"
           >
             {t.products.addProductBtn}
-          </button>
-        </div>
+          </Button>
+        </Card>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)]">
+        <Card padding="none" className="overflow-hidden">
           <table className="w-full text-left text-sm border-collapse">
             <thead>
               <tr className="border-b border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] text-xs uppercase text-[var(--shayona-text-secondary)]">
@@ -217,17 +244,17 @@ export function ProductsPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </Card>
       )}
 
       {modalMode && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="product-modal-title"
         >
-          <div className="w-full max-w-md rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-6 shadow-xl">
+          <div className="shayona-popup-enter w-full max-w-md rounded-2xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-6 shadow-[var(--shayona-shadow-popup)]">
             <div className="flex items-center justify-between mb-4">
               <h2 id="product-modal-title" className="text-base font-bold">
                 {modalMode === 'edit' ? t.products.editProductTitle : t.products.addProductTitle}
@@ -269,12 +296,12 @@ export function ProductsPage() {
                   >
                     {t.products.unitLabel}
                   </label>
-                  <input
+                  <Dropdown
                     id="prod-unit-input"
-                    type="text"
-                    placeholder={t.products.unitPlaceholder}
-                    {...register('unit')}
-                    className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--shayona-accent)]"
+                    ariaLabel={t.products.unitLabel}
+                    value={normalizedUnitValue}
+                    options={unitOptions}
+                    onChange={(val) => setValue('unit', val, { shouldValidate: true })}
                   />
                   {errors.unit && (
                     <p className="mt-1 text-xs text-[var(--shayona-baki)]">{errors.unit.message}</p>

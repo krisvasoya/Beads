@@ -28,6 +28,7 @@ import { useLanguage } from '@/localization';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { CustomerSummary } from '@/types/billing';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { DateRangePicker } from '@/components/ui/DatePicker';
 
 export function CustomersPage() {
   const { t } = useLanguage();
@@ -235,20 +236,16 @@ export function CustomersPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 text-xs">
-                  <input
-                    type="date"
-                    aria-label={t.customers.fromDate}
-                    value={fromDate}
-                    onChange={(e) => setFromDate(e.target.value)}
-                    className="rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-1.5"
-                  />
-                  <input
-                    type="date"
-                    aria-label={t.customers.toDate}
-                    value={toDate}
-                    onChange={(e) => setToDate(e.target.value)}
-                    className="rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-1.5"
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <DateRangePicker
+                    startDate={fromDate}
+                    endDate={toDate}
+                    startLabel={t.customers.fromDate}
+                    endLabel={t.customers.toDate}
+                    onChange={(s, e) => {
+                      setFromDate(s);
+                      setToDate(e);
+                    }}
                   />
                   {(fromDate || toDate) && (
                     <button
@@ -257,7 +254,7 @@ export function CustomersPage() {
                         setFromDate('');
                         setToDate('');
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--shayona-border)] px-2.5 py-1.5 hover:bg-[var(--shayona-surface-subtle)]"
+                      className="inline-flex items-center gap-1 rounded-xl border border-[var(--shayona-border)] px-2.5 py-2 hover:bg-[var(--shayona-surface-subtle)] cursor-pointer"
                     >
                       <RotateCcw className="h-3 w-3" />
                       {t.customers.clearDates}

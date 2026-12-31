@@ -9,8 +9,8 @@ interface PrintableInvoiceSheetProps {
 
 /**
  * Dedicated A4 portrait customer-facing printed invoice.
- * Strictly English-only labels, numerical currency totals, and English amount in words.
- * Never renders Gujarati UI translations, modal chrome, or navigation controls.
+ * Strictly English-only and shows ONLY Grand Total in the final summary
+ * (no Paid Amount, Remaining Balance Due, Amount in Words, Gujarati text, or modal chrome).
  */
 export function PrintableInvoiceSheet({ invoice, profile }: PrintableInvoiceSheetProps) {
   const model = buildPrintableInvoiceModel(invoice, profile, 'en');
@@ -47,12 +47,6 @@ export function PrintableInvoiceSheet({ invoice, profile }: PrintableInvoiceShee
           <div>
             <div className="text-[10px] font-bold uppercase text-neutral-600">Date</div>
             <div className="text-sm font-bold">{model.formattedDate}</div>
-          </div>
-          <div>
-            <div className="text-[10px] font-bold uppercase text-neutral-600">
-              {model.statusLabel}
-            </div>
-            <div className="text-xs font-extrabold tracking-wide">{model.statusValue}</div>
           </div>
         </div>
       </div>
@@ -110,42 +104,22 @@ export function PrintableInvoiceSheet({ invoice, profile }: PrintableInvoiceShee
         </tbody>
       </table>
 
-      {/* Summary: Amount in Words (EN) + Grand Total, Paid Amount, Remaining Balance Due */}
-      <div className="print-avoid-break grid grid-cols-12 gap-3 mb-5">
-        <div className="col-span-6 border border-black bg-neutral-50 p-3 flex flex-col justify-between">
-          <div>
-            <div className="text-[10px] font-bold uppercase text-neutral-600">
-              {model.amountInWordsLabel}
-            </div>
-            <div className="mt-1 text-xs font-semibold leading-relaxed">{model.wordsEn}</div>
-          </div>
+      {/* Summary: Grand Total ONLY */}
+      <div className="print-avoid-break flex flex-wrap items-start justify-between gap-4 mb-5">
+        <div className="flex-1 min-w-[200px] text-xs text-neutral-700">
           {model.notes && (
-            <div className="mt-2 pt-2 border-t border-neutral-300 text-[11px] text-neutral-700">
+            <div className="border border-neutral-300 bg-neutral-50 px-3 py-2">
               <span className="font-semibold">Notes: </span>
               <span>{model.notes}</span>
             </div>
           )}
         </div>
 
-        <div className="col-span-6 border border-black bg-white">
-          <div className="flex items-center justify-between border-b border-neutral-300 px-3 py-2 bg-neutral-100">
-            <span className="text-xs font-bold">Grand Total</span>
-            <span className="text-sm font-extrabold tabular-nums">
-              {formatCurrency(model.grandTotalPaise)}
-            </span>
-          </div>
-          <div className="flex items-center justify-between border-b border-neutral-300 px-3 py-1.5">
-            <span className="text-xs font-medium text-neutral-700">Paid Amount</span>
-            <span className="text-xs font-bold tabular-nums">
-              {formatCurrency(model.paidAmountPaise)}
-            </span>
-          </div>
-          <div className="flex items-center justify-between px-3 py-2">
-            <span className="text-xs font-bold">Remaining Balance Due</span>
-            <span className="text-sm font-extrabold tabular-nums">
-              {formatCurrency(model.remainingAmountPaise)}
-            </span>
-          </div>
+        <div className="w-64 border-2 border-black bg-neutral-100 px-4 py-2.5 flex items-center justify-between">
+          <span className="text-sm font-bold">Grand Total</span>
+          <span className="text-base font-extrabold tabular-nums">
+            {formatCurrency(model.grandTotalPaise)}
+          </span>
         </div>
       </div>
 
@@ -162,3 +136,4 @@ export function PrintableInvoiceSheet({ invoice, profile }: PrintableInvoiceShee
     </div>
   );
 }
+

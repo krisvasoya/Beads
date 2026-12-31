@@ -27,12 +27,12 @@ export function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
     >
-      <div className="w-full max-w-md rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-6 shadow-xl">
+      <div className="shayona-popup-enter w-full max-w-md rounded-2xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-6 shadow-[var(--shayona-shadow-popup)]">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             {destructive && <AlertTriangle className="h-5 w-5 text-[var(--shayona-baki)] shrink-0" />}

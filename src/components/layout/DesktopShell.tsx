@@ -1,4 +1,6 @@
-import { ReactNode } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   Building2,
   Database,
@@ -10,16 +12,24 @@ import {
   Monitor,
   Moon,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
   ReceiptText,
+  Search,
   Settings,
   Sun,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import logoHorizontal from '@/assets/logo-horizontal.png';
+import { Button } from '@/components/ui/Button';
+import { formatCurrency } from '@/domain/currency';
 import { useLanguage } from '@/localization';
-import { useThemeStore } from '@/theme/themeStore';
+import { dbService } from '@/services/db.service';
 import { ActiveRoute, useWorkspaceStore } from '@/store/workspaceStore';
+import { useThemeStore } from '@/theme/themeStore';
 import { ShopProfile } from '@/types/billing';
 
 interface DesktopShellProps {
@@ -33,8 +43,68 @@ export function DesktopShell({ profile, appLockEnabled, children }: DesktopShell
   const { themeMode, setThemeMode } = useThemeStore();
   const activeRoute = useWorkspaceStore((s) => s.activeRoute);
   const setActiveRoute = useWorkspaceStore((s) => s.setActiveRoute);
+  const activeUserId = useWorkspaceStore((s) => s.activeUserId);
   const activeOperator = useWorkspaceStore((s) => s.activeOperator);
   const setLockState = useWorkspaceStore((s) => s.setLockState);
+  const openInvoiceDetail = useWorkspaceStore((s) => s.openInvoiceDetail);
+  const openCustomerDetail = useWorkspaceStore((s) => s.openCustomerDetail);
+  const openBuyerDetail = useWorkspaceStore((s) => s.openBuyerDetail);
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchWrapRef = useRef<HTMLDivElement>(null);
+  const searchMenuRef = useRef<HTMLDivElement>(null);
+  const [searchCoords, setSearchCoords] = useState({ top: 0, left: 0, width: 320 });
+
+  const trimmedQuery = globalSearch.trim();
+  const showSearchResults = searchFocused && trimmedQuery.length >= 1;
+
+  const { data: searchResults } = useQuery({
+    queryKey: ['global-search', activeUserId, trimmedQuery],
+    enabled: trimmedQuery.length >= 1,
+    queryFn: async () => {
+      const [invoices, customers, buyers] = await Promise.all([
+        dbService.listInvoices(activeUserId, { searchQuery: trimmedQuery }),
+        dbService.listCustomers(activeUserId, trimmedQuery),
+        dbService.listBuyers(activeUserId, trimmedQuery),
+      ]);
+      return {
+        invoices: invoices.slice(0, 4),
+        customers: customers.slice(0, 4),
+        buyers: buyers.slice(0, 4),
+      };
+    },
+  });
+
+  useEffect(() => {
+    if (!showSearchResults) return;
+    const syncPosition = () => {
+      const rect = searchWrapRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setSearchCoords({
+        top: rect.bottom + 8,
+        left: Math.min(rect.left, window.innerWidth - Math.max(rect.width, 340) - 16),
+        width: Math.max(rect.width, 340),
+      });
+    };
+    syncPosition();
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        !searchWrapRef.current?.contains(target) &&
+        !searchMenuRef.current?.contains(target)
+      ) {
+        setSearchFocused(false);
+      }
+    };
+    window.addEventListener('resize', syncPosition);
+    document.addEventListener('mousedown', handleOutside);
+    return () => {
+      window.removeEventListener('resize', syncPosition);
+      document.removeEventListener('mousedown', handleOutside);
+    };
+  }, [showSearchResults]);
 
   const navItems: { id: ActiveRoute; label: string; icon: typeof ReceiptText }[] = [
     { id: 'dashboard', label: t.nav.dashboard, icon: LayoutDashboard },
@@ -50,26 +120,59 @@ export function DesktopShell({ profile, appLockEnabled, children }: DesktopShell
 
   const activeTitle = navItems.find((n) => n.id === activeRoute)?.label ?? t.nav.dashboard;
 
+  const hasAnySearchMatch =
+    Boolean(searchResults?.invoices.length) ||
+    Boolean(searchResults?.customers.length) ||
+    Boolean(searchResults?.buyers.length);
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[var(--shayona-bg)] text-[var(--shayona-text)]">
       {/* Persistent Left Sidebar */}
-      <aside className="flex w-60 shrink-0 flex-col border-r border-[var(--shayona-border)] bg-[var(--shayona-surface)]">
-        <div className="border-b border-[var(--shayona-border)] px-4 py-4">
-          <img
-            src={logoHorizontal}
-            alt="Shayona Enterprise"
-            className="h-9 w-auto object-contain"
-          />
-          <div className="mt-2 truncate text-sm font-bold">
-            {profile?.shopName || 'Shayona Enterprise'}
-          </div>
-          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--shayona-jama)]">
-            <Database className="h-3 w-3" />
-            <span>{t.nav.localMode}</span>
-          </div>
+      <aside
+        className={`flex shrink-0 flex-col border-r border-[var(--shayona-border)] bg-[var(--shayona-surface-chrome)] transition-[width] duration-200 ${
+          sidebarCollapsed ? 'w-[74px]' : 'w-64'
+        }`}
+      >
+        {/* Brand Header */}
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--shayona-border)] px-4 py-4">
+          {!sidebarCollapsed ? (
+            <div className="min-w-0">
+              <img
+                src={logoHorizontal}
+                alt="Shayona Enterprise"
+                className="h-8 w-auto object-contain"
+              />
+              <div className="mt-2 truncate text-[13px] font-bold tracking-tight text-[var(--shayona-text)]">
+                {profile?.shopName || 'Shayona Enterprise'}
+              </div>
+              <div className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-[var(--shayona-jama-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--shayona-jama)]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--shayona-jama)]" />
+                <span>{t.nav.localMode}</span>
+              </div>
+            </div>
+          ) : (
+            <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--shayona-accent-soft)] text-sm font-black text-[var(--shayona-accent)]">
+              S
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className="rounded-lg p-1.5 text-[var(--shayona-text-secondary)] hover:bg-[var(--shayona-surface-elevated)] hover:text-[var(--shayona-text)] transition-colors cursor-pointer"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </button>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3" aria-label="Primary navigation">
+        {/* Navigation Links */}
+        <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Primary navigation">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeRoute === item.id;
@@ -77,42 +180,129 @@ export function DesktopShell({ profile, appLockEnabled, children }: DesktopShell
               <button
                 key={item.id}
                 type="button"
+                title={sidebarCollapsed ? item.label : undefined}
                 onClick={() => setActiveRoute(item.id)}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                className={`group relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-all cursor-pointer ${
+                  sidebarCollapsed ? 'justify-center px-2' : ''
+                } ${
                   isActive
                     ? 'bg-[var(--shayona-accent-soft)] text-[var(--shayona-accent)] font-semibold'
                     : 'text-[var(--shayona-text-secondary)] hover:bg-[var(--shayona-surface-subtle)] hover:text-[var(--shayona-text)]'
                 }`}
               >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[var(--shayona-accent)]"
+                  />
+                )}
                 <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
               </button>
             );
           })}
         </nav>
 
-        <div className="border-t border-[var(--shayona-border)] px-4 py-3 text-[11px] text-[var(--shayona-text-muted)]">
-          Shayona Desktop · Local-First
+        {/* Bottom Shop Identity Card */}
+        <div className="border-t border-[var(--shayona-border)] p-3">
+          {!sidebarCollapsed ? (
+            <div className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] px-3 py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-xs font-bold text-[var(--shayona-text)]">
+                  {profile?.name || 'Shop Counter'}
+                </span>
+                <span className="rounded bg-[var(--shayona-jama-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--shayona-jama)]">
+                  SQLite
+                </span>
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-[var(--shayona-text-muted)]">
+                {profile?.phone || 'Offline Desktop PC'}
+              </div>
+            </div>
+          ) : (
+            <div className="flex justify-center">
+              <Database className="h-4 w-4 text-[var(--shayona-jama)]" />
+            </div>
+          )}
         </div>
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Bar */}
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--shayona-border)] bg-[var(--shayona-surface)] px-6">
-          <div className="text-base font-bold tracking-tight">{activeTitle}</div>
+        <header className="flex h-15 shrink-0 items-center justify-between gap-4 border-b border-[var(--shayona-border)] bg-[var(--shayona-surface-chrome)] px-5">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="truncate text-base font-bold tracking-tight text-[var(--shayona-text)]">
+              {activeTitle}
+            </div>
+          </div>
 
-          <div className="flex items-center gap-3">
+          {/* Global Search Input */}
+          <div ref={searchWrapRef} className="relative hidden md:block w-72 lg:w-80">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--shayona-text-muted)]" />
+            <input
+              type="text"
+              value={globalSearch}
+              onFocus={() => setSearchFocused(true)}
+              onChange={(e) => {
+                setGlobalSearch(e.target.value);
+                setSearchFocused(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setSearchFocused(false);
+                }
+              }}
+              placeholder="Search invoice #, customer, buyer..."
+              aria-label="Global search"
+              className="w-full rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-input)] py-1.5 pl-9 pr-8 text-xs text-[var(--shayona-text)] placeholder:text-[var(--shayona-text-muted)]"
+            />
+            {globalSearch && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setGlobalSearch('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--shayona-text-muted)] hover:text-[var(--shayona-text)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {/* Local DB Health Link */}
+            <button
+              type="button"
+              onClick={() => setActiveRoute('backups')}
+              title={t.nav.localMode}
+              className="hidden xl:inline-flex items-center gap-1.5 rounded-xl border border-[var(--shayona-jama-border)] bg-[var(--shayona-jama-bg)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--shayona-jama)] hover:opacity-90 cursor-pointer"
+            >
+              <Database className="h-3 w-3" />
+              <span>Local DB</span>
+            </button>
+
+            {/* Quick New Bill */}
+            {activeRoute !== 'billing' && (
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<Plus className="h-3.5 w-3.5" />}
+                onClick={() => setActiveRoute('billing')}
+              >
+                {t.dashboard.quickNewBill}
+              </Button>
+            )}
+
             {/* Language Switcher */}
-            <div className="flex items-center rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] p-0.5 text-xs">
+            <div className="flex items-center rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] p-0.5 text-xs">
               <Globe className="mx-1.5 h-3.5 w-3.5 text-[var(--shayona-text-secondary)]" />
               <button
                 type="button"
                 onClick={() => void setLanguage('en')}
-                className={`rounded-md px-2.5 py-1 font-semibold ${
+                className={`rounded-lg px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
                   language === 'en'
                     ? 'bg-[var(--shayona-surface)] text-[var(--shayona-text)] shadow-xs'
-                    : 'text-[var(--shayona-text-secondary)]'
+                    : 'text-[var(--shayona-text-secondary)] hover:text-[var(--shayona-text)]'
                 }`}
               >
                 EN
@@ -120,10 +310,10 @@ export function DesktopShell({ profile, appLockEnabled, children }: DesktopShell
               <button
                 type="button"
                 onClick={() => void setLanguage('gu')}
-                className={`rounded-md px-2.5 py-1 font-semibold ${
+                className={`rounded-lg px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
                   language === 'gu'
                     ? 'bg-[var(--shayona-surface)] text-[var(--shayona-text)] shadow-xs'
-                    : 'text-[var(--shayona-text-secondary)]'
+                    : 'text-[var(--shayona-text-secondary)] hover:text-[var(--shayona-text)]'
                 }`}
               >
                 ગુજરાતી
@@ -131,16 +321,16 @@ export function DesktopShell({ profile, appLockEnabled, children }: DesktopShell
             </div>
 
             {/* Theme Switcher */}
-            <div className="flex items-center rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] p-0.5 text-xs">
+            <div className="flex items-center rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] p-0.5 text-xs">
               <button
                 type="button"
                 title={t.settings.themeLight}
                 aria-label={t.settings.themeLight}
                 onClick={() => void setThemeMode('light')}
-                className={`rounded-md p-1.5 ${
+                className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
                   themeMode === 'light'
                     ? 'bg-[var(--shayona-surface)] text-[var(--shayona-text)] shadow-xs'
-                    : 'text-[var(--shayona-text-secondary)]'
+                    : 'text-[var(--shayona-text-secondary)] hover:text-[var(--shayona-text)]'
                 }`}
               >
                 <Sun className="h-3.5 w-3.5" />
@@ -150,10 +340,10 @@ export function DesktopShell({ profile, appLockEnabled, children }: DesktopShell
                 title={t.settings.themeDark}
                 aria-label={t.settings.themeDark}
                 onClick={() => void setThemeMode('dark')}
-                className={`rounded-md p-1.5 ${
+                className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
                   themeMode === 'dark'
                     ? 'bg-[var(--shayona-surface)] text-[var(--shayona-text)] shadow-xs'
-                    : 'text-[var(--shayona-text-secondary)]'
+                    : 'text-[var(--shayona-text-secondary)] hover:text-[var(--shayona-text)]'
                 }`}
               >
                 <Moon className="h-3.5 w-3.5" />
@@ -163,10 +353,10 @@ export function DesktopShell({ profile, appLockEnabled, children }: DesktopShell
                 title={t.settings.themeSystem}
                 aria-label={t.settings.themeSystem}
                 onClick={() => void setThemeMode('system')}
-                className={`rounded-md p-1.5 ${
+                className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
                   themeMode === 'system'
                     ? 'bg-[var(--shayona-surface)] text-[var(--shayona-text)] shadow-xs'
-                    : 'text-[var(--shayona-text-secondary)]'
+                    : 'text-[var(--shayona-text-secondary)] hover:text-[var(--shayona-text)]'
                 }`}
               >
                 <Monitor className="h-3.5 w-3.5" />
@@ -174,24 +364,131 @@ export function DesktopShell({ profile, appLockEnabled, children }: DesktopShell
             </div>
 
             {appLockEnabled && (
-              <button
-                type="button"
+              <Button
+                variant="outline"
+                size="sm"
+                icon={<Lock className="h-3.5 w-3.5" />}
                 onClick={() => setLockState(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] px-2.5 py-1.5 text-xs font-semibold hover:opacity-90"
               >
-                <Lock className="h-3.5 w-3.5" />
-                <span>
-                  {activeOperator ? `${activeOperator.displayName} · ` : ''}
-                  {t.nav.lockApp}
-                </span>
-              </button>
+                {activeOperator ? `${activeOperator.displayName} · ` : ''}
+                {t.nav.lockApp}
+              </Button>
             )}
           </div>
         </header>
 
         {/* Scrollable Workspace */}
-        <main className="flex-1 overflow-y-auto p-6">{children}</main>
+        <main className="flex-1 overflow-y-auto p-6">
+          <div key={activeRoute} className="shayona-page-enter">
+            {children}
+          </div>
+        </main>
       </div>
+
+      {/* Global Search Portal Popover */}
+      {showSearchResults &&
+        createPortal(
+          <div
+            ref={searchMenuRef}
+            style={{
+              position: 'fixed',
+              top: `${searchCoords.top}px`,
+              left: `${searchCoords.left}px`,
+              width: `${searchCoords.width}px`,
+              zIndex: 9999,
+            }}
+            className="shayona-popup-enter overflow-hidden rounded-xl border border-[var(--shayona-popup-border)] bg-[var(--shayona-popup-bg)] p-2 shadow-[var(--shayona-shadow-popup)]"
+          >
+            {!hasAnySearchMatch ? (
+              <div className="px-3 py-4 text-center text-xs text-[var(--shayona-text-muted)]">
+                No matching invoices, customers or buyers
+              </div>
+            ) : (
+              <div className="max-h-80 space-y-2 overflow-y-auto">
+                {searchResults && searchResults.invoices.length > 0 && (
+                  <div>
+                    <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--shayona-text-muted)]">
+                      {t.nav.invoices}
+                    </div>
+                    {searchResults.invoices.map((inv) => (
+                      <button
+                        key={inv.id}
+                        type="button"
+                        onClick={() => {
+                          openInvoiceDetail(inv.id);
+                          setSearchFocused(false);
+                          setGlobalSearch('');
+                        }}
+                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--shayona-popup-hover)]"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold">#{inv.invoiceNumber}</span>
+                          <span className="ml-2 text-[var(--shayona-text-secondary)]">
+                            {inv.partyName}
+                          </span>
+                        </div>
+                        <span className="ml-2 shrink-0 font-semibold tabular-nums text-[var(--shayona-accent)]">
+                          {formatCurrency(inv.totalAmount)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {searchResults && searchResults.customers.length > 0 && (
+                  <div>
+                    <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--shayona-text-muted)]">
+                      {t.nav.customers}
+                    </div>
+                    {searchResults.customers.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          openCustomerDetail(c.id);
+                          setSearchFocused(false);
+                          setGlobalSearch('');
+                        }}
+                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--shayona-popup-hover)]"
+                      >
+                        <span className="truncate font-semibold">{c.name}</span>
+                        <span className="ml-2 shrink-0 text-[var(--shayona-text-secondary)]">
+                          {c.phone || 'Customer'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {searchResults && searchResults.buyers.length > 0 && (
+                  <div>
+                    <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[var(--shayona-text-muted)]">
+                      {t.nav.buyers}
+                    </div>
+                    {searchResults.buyers.map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => {
+                          openBuyerDetail(b.id);
+                          setSearchFocused(false);
+                          setGlobalSearch('');
+                        }}
+                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[var(--shayona-popup-hover)]"
+                      >
+                        <span className="truncate font-semibold">{b.name}</span>
+                        <span className="ml-2 shrink-0 text-[var(--shayona-text-secondary)]">
+                          {b.phone || 'Buyer'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

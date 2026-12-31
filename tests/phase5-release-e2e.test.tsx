@@ -30,7 +30,7 @@ describe('Phase 5 Final Shop E2E Workflow, USB Backup Restore & Security Control
     const { unmount } = render(<App />);
 
     // 1. Add customer
-    fireEvent.click(await screen.findByRole('button', { name: /\+ Add Customer/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Add Customer/i }));
     const custDialog = await screen.findByRole('dialog');
     fireEvent.change(within(custDialog).getByLabelText(/Customer Name/i), {
       target: { value: 'Sureshbhai Patel' },
@@ -44,14 +44,13 @@ describe('Phase 5 Final Shop E2E Workflow, USB Backup Restore & Security Control
     // 2. Add product
     const nav = screen.getByRole('navigation', { name: /Primary navigation/i });
     fireEvent.click(within(nav).getByRole('button', { name: /^Products$/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /\+ Add Product/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Add Product/i }));
     const prodDialog = await screen.findByRole('dialog');
     fireEvent.change(within(prodDialog).getByLabelText(/Product Name/i), {
       target: { value: 'Organza Saree' },
     });
-    fireEvent.change(within(prodDialog).getByLabelText(/Unit of Measurement/i), {
-      target: { value: 'pcs' },
-    });
+    fireEvent.click(within(prodDialog).getByRole('combobox', { name: /Unit of Measurement/i }));
+    fireEvent.click(await within(document.body).findByRole('option', { name: /PCS/i }));
     fireEvent.change(within(prodDialog).getByLabelText(/Default Selling Rate/i), {
       target: { value: '1200' },
     });
@@ -75,7 +74,7 @@ describe('Phase 5 Final Shop E2E Workflow, USB Backup Restore & Security Control
     // 5, 6 & 8. Reopen Invoice History -> record ₹600 partial payment -> verify ₹1,400 Baki
     fireEvent.click(within(nav).getByRole('button', { name: /^Invoices$/i }));
     fireEvent.click(await screen.findByRole('button', { name: '#INV-0001' }));
-    fireEvent.click(await screen.findByRole('button', { name: /\+ Record Payment/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Record Payment/i }));
     const payDialog = await screen.findByRole('dialog');
     fireEvent.change(within(payDialog).getByLabelText(/Payment Amount/i), {
       target: { value: '600' },
@@ -92,11 +91,9 @@ describe('Phase 5 Final Shop E2E Workflow, USB Backup Restore & Security Control
     expect(printText).toContain('BILLED TO');
     expect(printText).toContain('Grand Total');
     expect(printText).toContain('₹2,400.00');
-    expect(printText).toContain('Paid Amount');
-    expect(printText).toContain('₹1,000.00');
-    expect(printText).toContain('Remaining Balance Due');
-    expect(printText).toContain('₹1,400.00');
-    expect(printText).toContain('Two Thousand Four Hundred Rupees Only');
+    expect(printText).not.toContain('Paid Amount');
+    expect(printText).not.toContain('Remaining Balance Due');
+    expect(printText).not.toContain('Amount in Words');
     expect(printText).toContain('Thank you for your business!');
     expect(printText).toContain('AUTHORIZED SIGNATORY');
     expect(printText).not.toMatch(/[\u0A80-\u0AFF]/);
@@ -111,7 +108,7 @@ describe('Phase 5 Final Shop E2E Workflow, USB Backup Restore & Security Control
 
     // 10. Add an Expense (₹250)
     fireEvent.click(within(nav).getByRole('button', { name: /^Expenses$/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /\+ Add Expense/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Add Expense/i }));
     const expDialog = await screen.findByRole('dialog');
     fireEvent.change(within(expDialog).getByLabelText(/Amount \(₹\)/i), {
       target: { value: '250' },

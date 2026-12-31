@@ -16,6 +16,7 @@ import {
   useShopProfile,
   useUpdateShopProfile,
 } from '@/features/billing/hooks';
+import { Dropdown } from '@/components/ui/Dropdown';
 import { useLanguage } from '@/localization';
 import { useThemeStore } from '@/theme/themeStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
@@ -448,26 +449,28 @@ export function SettingsPage() {
                   {t.security.lockNowBtn}
                 </button>
 
-                <label className="inline-flex items-center gap-1.5 text-xs">
+                <div className="inline-flex items-center gap-2 text-xs">
                   <span className="text-[var(--shayona-text-secondary)] font-medium">
                     {t.security.autoLockLabel}:
                   </span>
-                  <select
-                    aria-label={t.security.autoLockLabel}
-                    value={idleLockMinutes}
-                    onChange={(e) => {
-                      const mins = parseInt(e.target.value, 10);
+                  <Dropdown
+                    size="sm"
+                    ariaLabel={t.security.autoLockLabel}
+                    value={String(idleLockMinutes)}
+                    options={[
+                      { value: '5', label: t.security.autoLockMinutes.replace('{m}', '5') },
+                      { value: '10', label: t.security.autoLockMinutes.replace('{m}', '10') },
+                      { value: '15', label: t.security.autoLockMinutes.replace('{m}', '15') },
+                      { value: '30', label: t.security.autoLockMinutes.replace('{m}', '30') },
+                      { value: '0', label: t.security.autoLockNever },
+                    ]}
+                    onChange={(val) => {
+                      const mins = parseInt(val, 10);
                       void setIdleLockMutation.mutateAsync(mins);
                     }}
-                    className="rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-1.5 text-xs"
-                  >
-                    <option value={5}>{t.security.autoLockMinutes.replace('{m}', '5')}</option>
-                    <option value={10}>{t.security.autoLockMinutes.replace('{m}', '10')}</option>
-                    <option value={15}>{t.security.autoLockMinutes.replace('{m}', '15')}</option>
-                    <option value={30}>{t.security.autoLockMinutes.replace('{m}', '30')}</option>
-                    <option value={0}>{t.security.autoLockNever}</option>
-                  </select>
-                </label>
+                    menuMinWidth={160}
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-2">

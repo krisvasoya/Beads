@@ -72,20 +72,15 @@ describe('Phase 2 Counter Billing UI & A4 Print Isolation', () => {
     expect(printText).toContain('BILLED TO');
     expect(printText).toContain('Invoice No.');
     expect(printText).toContain('Date');
-    expect(printText).toContain('Status');
-    expect(printText).toContain('BAKI DUE');
     expect(printText).toContain('Item Description');
     expect(printText).toContain('Grand Total');
     expect(printText).toContain('₹375.00');
-    expect(printText).toContain('Paid Amount');
-    expect(printText).toContain('₹100.00');
-    expect(printText).toContain('Remaining Balance Due');
-    expect(printText).toContain('₹275.00');
-    expect(printText).toContain('Amount in Words (EN)');
-    expect(printText).toContain('Three Hundred Seventy Five Rupees Only');
     expect(printText).toContain('Thank you for your business!');
     expect(printText).toContain('AUTHORIZED SIGNATORY');
-    // Zero Gujarati Unicode characters & zero modal controls
+    // Strictly Grand Total ONLY on printed sheet (no Paid/Baki/Amount in Words/Gujarati/modal UI)
+    expect(printText).not.toContain('Paid Amount');
+    expect(printText).not.toContain('Remaining Balance Due');
+    expect(printText).not.toContain('Amount in Words');
     expect(printText).not.toMatch(/[\u0A80-\u0AFF]/);
     expect(printText).not.toContain('Saved in local SQLite');
     expect(printText).not.toContain('Print A4 Invoice');

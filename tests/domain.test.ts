@@ -155,15 +155,15 @@ describe('Phase 2 Repository Invariants (User Isolation, Safe Delete, Print Mode
 
     const printable = buildPrintableInvoiceModel(inv, profile, 'gu');
     expect(printable.billedToLabel).toBe('BILLED TO');
-    expect(printable.statusValue).toBe('BAKI DUE');
     expect(printable.grandTotalPaise).toBe(30600000);
-    expect(printable.paidAmountPaise).toBe(5000000);
-    expect(printable.remainingAmountPaise).toBe(25600000);
-    expect(printable.wordsEn).toBe('Three Lakh Six Thousand Rupees Only');
-    expect(printable.amountInWordsLabel).toBe('Amount in Words (EN)');
     expect(printable.thankYouText).toBe('Thank you for your business!');
     expect(printable.signatoryLabel).toBe('AUTHORIZED SIGNATORY');
+    expect('statusValue' in printable).toBe(false);
+    expect('paidAmountPaise' in printable).toBe(false);
+    expect('remainingAmountPaise' in printable).toBe(false);
+    expect('wordsEn' in printable).toBe(false);
     expect('wordsGu' in printable).toBe(false);
+    expect('amountInWordsLabel' in printable).toBe(false);
     // Zero Gujarati Unicode characters anywhere in printed invoice model
     expect(JSON.stringify(printable)).not.toMatch(/[\u0A80-\u0AFF]/);
   });

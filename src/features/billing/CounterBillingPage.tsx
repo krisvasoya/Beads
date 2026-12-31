@@ -30,10 +30,25 @@ import { useLanguage } from '@/localization';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { InvoiceDetailRecord, ProductRecord } from '@/types/billing';
 import { InvoiceReceiptModal } from '@/components/invoices/InvoiceReceiptModal';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { DatePicker } from '@/components/ui/DatePicker';
+import { Dropdown, DropdownOption } from '@/components/ui/Dropdown';
+
+const ITEM_UNIT_OPTIONS: DropdownOption[] = [
+  { value: 'PCS', label: 'PCS' },
+  { value: 'KG', label: 'KG' },
+  { value: 'GM', label: 'GM' },
+  { value: 'MTR', label: 'MTR' },
+  { value: 'BOX', label: 'BOX' },
+  { value: 'LTR', label: 'LTR' },
+  { value: 'BAG', label: 'BAG' },
+];
 
 interface LineItemDraft {
   key: string;
   itemName: string;
+  unit: string;
   quantity: string;
   rateRupees: string;
 }
@@ -94,7 +109,7 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
   const [walkInPhone, setWalkInPhone] = useState('');
   const [productSearch, setProductSearch] = useState('');
   const [items, setItems] = useState<LineItemDraft[]>([
-    { key: makeUuid(), itemName: '', quantity: '1', rateRupees: '' },
+    { key: makeUuid(), itemName: '', unit: 'PCS', quantity: '1', rateRupees: '' },
   ]);
   const [paidAmountInput, setPaidAmountInput] = useState('0');
   const [notes, setNotes] = useState('');
@@ -182,7 +197,7 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
     setWalkInName('');
     setWalkInPhone('');
     setProductSearch('');
-    setItems([{ key: makeUuid(), itemName: '', quantity: '1', rateRupees: '' }]);
+    setItems([{ key: makeUuid(), itemName: '', unit: 'PCS', quantity: '1', rateRupees: '' }]);
     setPaidAmountInput('0');
     setNotes('');
     setFormError(null);
@@ -195,11 +210,14 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
   const handleAddBlankRow = () => {
     setItems((prev) => [
       ...prev,
-      { key: makeUuid(), itemName: '', quantity: '1', rateRupees: '' },
+      { key: makeUuid(), itemName: '', unit: 'PCS', quantity: '1', rateRupees: '' },
     ]);
   };
 
   const handleInsertProduct = (product: ProductRecord) => {
+    const prodUnit =
+      ITEM_UNIT_OPTIONS.find((o) => o.value.toLowerCase() === product.unit.toLowerCase())?.value ??
+      'PCS';
     setItems((prev) => {
       // Reuse first empty row if untouched
       const first = prev[0];
@@ -213,6 +231,7 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
           {
             key: first.key,
             itemName: product.name,
+            unit: prodUnit,
             quantity: '1',
             rateRupees: paiseToRupees(product.sellingRate).toFixed(2),
           },
@@ -223,6 +242,7 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
         {
           key: makeUuid(),
           itemName: product.name,
+          unit: prodUnit,
           quantity: '1',
           rateRupees: paiseToRupees(product.sellingRate).toFixed(2),
         },
@@ -366,44 +386,44 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
   return (
     <div className="mx-auto max-w-6xl space-y-5">
       {/* Action Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] px-5 py-3.5">
+      <Card padding="sm" className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
         <div>
           <h1 className="text-lg font-bold">{t.billing.title}</h1>
           <p className="text-xs text-[var(--shayona-text-secondary)]">{t.billing.subtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<Plus className="h-3.5 w-3.5" />}
             onClick={resetForm}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] px-3 py-2 text-xs font-semibold hover:opacity-90"
           >
-            <Plus className="h-3.5 w-3.5" />
             {t.billing.newInvoiceShortcut}
-          </button>
+          </Button>
 
           {savedInvoice && (
-            <button
-              type="button"
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<Printer className="h-3.5 w-3.5" />}
               onClick={() => onPrintInvoice(savedInvoice)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] px-3 py-2 text-xs font-semibold hover:bg-[var(--shayona-surface-subtle)]"
             >
-              <Printer className="h-3.5 w-3.5" />
               {t.billing.printShortcut}
-            </button>
+            </Button>
           )}
 
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="sm"
+            icon={<Check className="h-3.5 w-3.5" />}
             disabled={createInvoiceMutation.isPending}
             onClick={() => void handleSaveInvoice()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--shayona-accent)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
           >
-            <Check className="h-3.5 w-3.5" />
             {createInvoiceMutation.isPending ? t.billing.savingBill : t.billing.saveShortcut}
-          </button>
+          </Button>
         </div>
-      </div>
+      </Card>
 
       {formError && (
         <div
@@ -443,12 +463,12 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
             >
               {t.billing.invoiceDate} *
             </label>
-            <input
+            <DatePicker
               id="invoice-date-input"
-              type="date"
+              ariaLabel={t.billing.invoiceDate}
               value={invoiceDate}
-              onChange={(e) => setInvoiceDate(e.target.value)}
-              className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--shayona-accent)]"
+              onChange={setInvoiceDate}
+              allowClear={false}
             />
           </div>
         </section>
@@ -677,14 +697,14 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
             {t.billing.itemsSection} ({items.length})
           </h2>
 
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<Plus className="h-3.5 w-3.5" />}
             onClick={handleAddBlankRow}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] px-3 py-1.5 text-xs font-semibold hover:opacity-90"
           >
-            <Plus className="h-3.5 w-3.5" />
             {t.billing.addBlankRow}
-          </button>
+          </Button>
         </div>
 
         {/* Product Catalog Quick Search */}
@@ -733,6 +753,7 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
               <tr className="border-b border-[var(--shayona-border)] text-left text-xs uppercase text-[var(--shayona-text-secondary)]">
                 <th className="py-2 pr-2 w-10">{t.billing.colNo}</th>
                 <th className="py-2 pr-3">{t.billing.colItem}</th>
+                <th className="py-2 pr-3 w-28">Unit</th>
                 <th className="py-2 pr-3 w-28">{t.billing.colQty}</th>
                 <th className="py-2 pr-3 w-36">{t.billing.colRate}</th>
                 <th className="py-2 pr-3 w-36 text-right">{t.billing.colAmount}</th>
@@ -755,6 +776,16 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
                         onChange={(e) => handleItemChange(idx, 'itemName', e.target.value)}
                         placeholder="e.g. Cotton Fabric 40m"
                         className="w-full rounded-md border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--shayona-accent)]"
+                      />
+                    </td>
+                    <td className="py-2 pr-3">
+                      <Dropdown
+                        size="sm"
+                        ariaLabel={`Item ${idx + 1} unit`}
+                        value={item.unit}
+                        options={ITEM_UNIT_OPTIONS}
+                        onChange={(val) => handleItemChange(idx, 'unit', val)}
+                        menuMinWidth={110}
                       />
                     </td>
                     <td className="py-2 pr-3">
