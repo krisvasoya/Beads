@@ -305,7 +305,7 @@ mod tests {
                         entity: "customer".into(),
                         action: "delete".into(),
                         entity_id: cust_id.into(),
-                        base_updated_at: None,
+                        base_updated_at: Some(parsed.snapshot.customers[0].updated_at.clone()),
                         payload: serde_json::json!({}),
                     },
                 ],
@@ -378,27 +378,54 @@ mod tests {
         assert!(reply_ops.body.contains("Too many operations"));
         drop(guard);
 
-        // 2. Over MAX_BODY_BYTES -> 413 over live TCP
+        // 2. Over MAX_BODY_BYTES -> 413 over live TCP (both Content-Length and chunked)
         let (addr, stop_flag) = spawn_ephemeral_test_server(Arc::clone(&conn));
         let oversized_len = MAX_BODY_BYTES + 128;
         let mut stream = TcpStream::connect(addr).expect("connect");
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+            .ok();
         let req_hdr = format!(
             "POST /v1/sync HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Length: {oversized_len}\r\nConnection: close\r\n\r\n"
         );
         stream.write_all(req_hdr.as_bytes()).unwrap();
-        let chunk = vec![b'a'; 65536];
-        let mut remaining = oversized_len;
-        while remaining > 0 {
-            let take = remaining.min(chunk.len());
-            if stream.write_all(&chunk[..take]).is_err() {
-                break;
-            }
-            remaining -= take;
-        }
-        stream.shutdown(std::net::Shutdown::Write).ok();
+        stream.flush().unwrap();
         let mut raw = String::new();
-        stream.read_to_string(&mut raw).unwrap();
-        assert!(raw.starts_with("HTTP/1.1 413"));
+        let _ = stream.read_to_string(&mut raw);
+        assert!(raw.starts_with("HTTP/1.1 413"), "expected 413 response, got: {raw}");
+
+        // Also verify Transfer-Encoding: chunked exceeding MAX_BODY_BYTES returns 413
+        let mut chunk_stream = TcpStream::connect(addr).expect("connect chunked");
+        chunk_stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .ok();
+        let chunk_hdr = format!(
+            "POST /v1/sync HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        );
+        chunk_stream.write_all(chunk_hdr.as_bytes()).unwrap();
+        let mut writer_clone = chunk_stream.try_clone().unwrap();
+        let writer_handle = std::thread::spawn(move || {
+            let payload = vec![b'a'; 65536];
+            let frame_hdr = format!("{:x}\r\n", payload.len());
+            let mut sent = 0usize;
+            while sent <= MAX_BODY_BYTES + 65536 {
+                if writer_clone.write_all(frame_hdr.as_bytes()).is_err()
+                    || writer_clone.write_all(&payload).is_err()
+                    || writer_clone.write_all(b"\r\n").is_err()
+                {
+                    break;
+                }
+                sent += payload.len();
+            }
+            let _ = writer_clone.write_all(b"0\r\n\r\n");
+        });
+        let mut chunk_raw = String::new();
+        let _ = chunk_stream.read_to_string(&mut chunk_raw);
+        let _ = writer_handle.join();
+        assert!(
+            chunk_raw.starts_with("HTTP/1.1 413"),
+            "expected 413 chunked response, got: {chunk_raw}"
+        );
 
         stop_flag.store(true, Ordering::Relaxed);
     }
@@ -537,7 +564,12 @@ mod tests {
         let retry_edit = process_sync_request(&mut conn, edit_req()).unwrap();
         assert!(retry_edit.results.iter().all(|r| r.status == SyncOpStatus::Applied));
 
-        // Delete all 4, then retry delete -> still Applied with 0 active rows
+        let c_del_base = retry_edit.snapshot.customers[0].updated_at.clone();
+        let b_del_base = retry_edit.snapshot.buyers[0].updated_at.clone();
+        let p_del_base = retry_edit.snapshot.products[0].updated_at.clone();
+        let e_del_base = retry_edit.snapshot.expenses[0].updated_at.clone();
+
+        // Delete all 4 with current baseUpdatedAt, then retry delete -> still Applied with 0 active rows
         let del_req = || SyncRequest {
             operations: vec![
                 SyncOperationInput {
@@ -545,7 +577,7 @@ mod tests {
                     entity: "customer".into(),
                     action: "delete".into(),
                     entity_id: "c-edit".into(),
-                    base_updated_at: None,
+                    base_updated_at: Some(c_del_base.clone()),
                     payload: serde_json::json!({}),
                 },
                 SyncOperationInput {
@@ -553,7 +585,7 @@ mod tests {
                     entity: "buyer".into(),
                     action: "delete".into(),
                     entity_id: "b-edit".into(),
-                    base_updated_at: None,
+                    base_updated_at: Some(b_del_base.clone()),
                     payload: serde_json::json!({}),
                 },
                 SyncOperationInput {
@@ -561,7 +593,7 @@ mod tests {
                     entity: "product".into(),
                     action: "delete".into(),
                     entity_id: "p-edit".into(),
-                    base_updated_at: None,
+                    base_updated_at: Some(p_del_base.clone()),
                     payload: serde_json::json!({}),
                 },
                 SyncOperationInput {
@@ -569,7 +601,7 @@ mod tests {
                     entity: "expense".into(),
                     action: "delete".into(),
                     entity_id: "e-edit".into(),
-                    base_updated_at: None,
+                    base_updated_at: Some(e_del_base.clone()),
                     payload: serde_json::json!({}),
                 },
             ],
@@ -677,5 +709,308 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn unauthenticated_stalled_posts_fail_before_reading_body_and_do_not_block_ping() {
+        let conn = Arc::new(Mutex::new(open_in_memory().expect("init db")));
+        let token = {
+            let guard = conn.lock().unwrap();
+            set_sync_enabled(&guard, true).unwrap();
+            pair_new_device(&guard, "Ping Phone").unwrap().token
+        };
+        let (addr, stop_flag) = spawn_ephemeral_test_server(Arc::clone(&conn));
+
+        // Open 4 POST requests with NO token and an unfinished body (one per worker thread)
+        let mut stalled_clients = Vec::new();
+        for _ in 0..4 {
+            let mut stream = TcpStream::connect(addr).expect("connect stalled unauth client");
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .ok();
+            let req = "POST /v1/sync HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4096\r\n\r\n{\"operations\":";
+            stream.write_all(req.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            stalled_clients.push(stream);
+        }
+
+        // Allow workers to accept all 4 unauthenticated POSTs before issuing GET /v1/ping
+        std::thread::sleep(std::time::Duration::from_millis(80));
+
+        let mut ping_stream = TcpStream::connect(addr).expect("connect valid ping client");
+        ping_stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let ping_req = format!(
+            "GET /v1/ping HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+        );
+        ping_stream.write_all(ping_req.as_bytes()).unwrap();
+        ping_stream.shutdown(std::net::Shutdown::Write).ok();
+        let mut ping_resp = String::new();
+        ping_stream
+            .read_to_string(&mut ping_resp)
+            .expect("GET /v1/ping should not be blocked by unauthenticated stalled POSTs");
+        assert!(
+            ping_resp.starts_with("HTTP/1.1 200"),
+            "expected 200 OK for GET /v1/ping, got: {ping_resp}"
+        );
+        assert!(ping_resp.contains("\"ok\":true"));
+
+        // Each of the 4 stalled unauthenticated POSTs should already have received 401 without body drain
+        for mut stalled in stalled_clients {
+            let mut buf = [0u8; 256];
+            let n = stalled.read(&mut buf).unwrap_or(0);
+            let hdr = String::from_utf8_lossy(&buf[..n]);
+            assert!(
+                hdr.starts_with("HTTP/1.1 401"),
+                "expected early 401 on stalled unauthenticated POST, got: {hdr}"
+            );
+        }
+
+        stop_flag.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn deletes_require_base_updated_at_conflict_on_stale_and_allow_retries() {
+        let mut conn = open_in_memory().expect("init db");
+        set_sync_enabled(&conn, true).unwrap();
+
+        let created = process_sync_request(
+            &mut conn,
+            SyncRequest {
+                operations: vec![
+                    SyncOperationInput {
+                        op_id: "c-create".into(),
+                        entity: "customer".into(),
+                        action: "create".into(),
+                        entity_id: "c-del-test".into(),
+                        base_updated_at: None,
+                        payload: serde_json::json!({ "name": "Cust One" }),
+                    },
+                    SyncOperationInput {
+                        op_id: "b-create".into(),
+                        entity: "buyer".into(),
+                        action: "create".into(),
+                        entity_id: "b-del-test".into(),
+                        base_updated_at: None,
+                        payload: serde_json::json!({ "name": "Buyer One" }),
+                    },
+                    SyncOperationInput {
+                        op_id: "p-create".into(),
+                        entity: "product".into(),
+                        action: "create".into(),
+                        entity_id: "p-del-test".into(),
+                        base_updated_at: None,
+                        payload: serde_json::json!({ "name": "Prod One", "unit": "PCS", "sellingRate": 1000 }),
+                    },
+                    SyncOperationInput {
+                        op_id: "e-create".into(),
+                        entity: "expense".into(),
+                        action: "create".into(),
+                        entity_id: "e-del-test".into(),
+                        base_updated_at: None,
+                        payload: serde_json::json!({ "expenseDate": "2026-12-31", "amount": 2500 }),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+
+        let c_t0 = created.snapshot.customers[0].updated_at.clone();
+        let b_t0 = created.snapshot.buyers[0].updated_at.clone();
+        let p_t0 = created.snapshot.products[0].updated_at.clone();
+        let e_t0 = created.snapshot.expenses[0].updated_at.clone();
+
+        // 1. Delete without baseUpdatedAt must be rejected and keep all records
+        let missing_base = process_sync_request(
+            &mut conn,
+            SyncRequest {
+                operations: vec![
+                    SyncOperationInput {
+                        op_id: "del-c-none".into(),
+                        entity: "customer".into(),
+                        action: "delete".into(),
+                        entity_id: "c-del-test".into(),
+                        base_updated_at: None,
+                        payload: serde_json::json!({}),
+                    },
+                    SyncOperationInput {
+                        op_id: "del-b-none".into(),
+                        entity: "buyer".into(),
+                        action: "delete".into(),
+                        entity_id: "b-del-test".into(),
+                        base_updated_at: Some("   ".into()),
+                        payload: serde_json::json!({}),
+                    },
+                    SyncOperationInput {
+                        op_id: "del-p-none".into(),
+                        entity: "product".into(),
+                        action: "delete".into(),
+                        entity_id: "p-del-test".into(),
+                        base_updated_at: None,
+                        payload: serde_json::json!({}),
+                    },
+                    SyncOperationInput {
+                        op_id: "del-e-none".into(),
+                        entity: "expense".into(),
+                        action: "delete".into(),
+                        entity_id: "e-del-test".into(),
+                        base_updated_at: None,
+                        payload: serde_json::json!({}),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+        assert!(missing_base.results.iter().all(|r| r.status == SyncOpStatus::Rejected));
+        assert_eq!(missing_base.snapshot.customers.len(), 1);
+        assert_eq!(missing_base.snapshot.buyers.len(), 1);
+        assert_eq!(missing_base.snapshot.products.len(), 1);
+        assert_eq!(missing_base.snapshot.expenses.len(), 1);
+
+        // Modify all 4 records on desktop so *_t0 becomes stale
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        let edited = process_sync_request(
+            &mut conn,
+            SyncRequest {
+                operations: vec![
+                    SyncOperationInput {
+                        op_id: "c-upd".into(),
+                        entity: "customer".into(),
+                        action: "update".into(),
+                        entity_id: "c-del-test".into(),
+                        base_updated_at: Some(c_t0.clone()),
+                        payload: serde_json::json!({ "name": "Cust Updated" }),
+                    },
+                    SyncOperationInput {
+                        op_id: "b-upd".into(),
+                        entity: "buyer".into(),
+                        action: "update".into(),
+                        entity_id: "b-del-test".into(),
+                        base_updated_at: Some(b_t0.clone()),
+                        payload: serde_json::json!({ "name": "Buyer Updated" }),
+                    },
+                    SyncOperationInput {
+                        op_id: "p-upd".into(),
+                        entity: "product".into(),
+                        action: "update".into(),
+                        entity_id: "p-del-test".into(),
+                        base_updated_at: Some(p_t0.clone()),
+                        payload: serde_json::json!({ "name": "Prod Updated", "unit": "PCS", "sellingRate": 1500 }),
+                    },
+                    SyncOperationInput {
+                        op_id: "e-upd".into(),
+                        entity: "expense".into(),
+                        action: "update".into(),
+                        entity_id: "e-del-test".into(),
+                        base_updated_at: Some(e_t0.clone()),
+                        payload: serde_json::json!({ "expenseDate": "2026-12-31", "amount": 3500 }),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+        let c_t1 = edited.snapshot.customers[0].updated_at.clone();
+        let b_t1 = edited.snapshot.buyers[0].updated_at.clone();
+        let p_t1 = edited.snapshot.products[0].updated_at.clone();
+        let e_t1 = edited.snapshot.expenses[0].updated_at.clone();
+
+        // 2. Delete with stale *_t0 must return Conflict and keep all 4 records
+        let stale_delete = process_sync_request(
+            &mut conn,
+            SyncRequest {
+                operations: vec![
+                    SyncOperationInput {
+                        op_id: "del-c-stale".into(),
+                        entity: "customer".into(),
+                        action: "delete".into(),
+                        entity_id: "c-del-test".into(),
+                        base_updated_at: Some(c_t0),
+                        payload: serde_json::json!({}),
+                    },
+                    SyncOperationInput {
+                        op_id: "del-b-stale".into(),
+                        entity: "buyer".into(),
+                        action: "delete".into(),
+                        entity_id: "b-del-test".into(),
+                        base_updated_at: Some(b_t0),
+                        payload: serde_json::json!({}),
+                    },
+                    SyncOperationInput {
+                        op_id: "del-p-stale".into(),
+                        entity: "product".into(),
+                        action: "delete".into(),
+                        entity_id: "p-del-test".into(),
+                        base_updated_at: Some(p_t0),
+                        payload: serde_json::json!({}),
+                    },
+                    SyncOperationInput {
+                        op_id: "del-e-stale".into(),
+                        entity: "expense".into(),
+                        action: "delete".into(),
+                        entity_id: "e-del-test".into(),
+                        base_updated_at: Some(e_t0),
+                        payload: serde_json::json!({}),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+        assert!(stale_delete.results.iter().all(|r| r.status == SyncOpStatus::Conflict));
+        assert_eq!(stale_delete.snapshot.customers.len(), 1);
+        assert_eq!(stale_delete.snapshot.buyers.len(), 1);
+        assert_eq!(stale_delete.snapshot.products.len(), 1);
+        assert_eq!(stale_delete.snapshot.expenses.len(), 1);
+
+        // 3. Delete with current *_t1 succeeds, and retrying the same delete still succeeds
+        let fresh_del = || SyncRequest {
+            operations: vec![
+                SyncOperationInput {
+                    op_id: "del-c-ok".into(),
+                    entity: "customer".into(),
+                    action: "delete".into(),
+                    entity_id: "c-del-test".into(),
+                    base_updated_at: Some(c_t1.clone()),
+                    payload: serde_json::json!({}),
+                },
+                SyncOperationInput {
+                    op_id: "del-b-ok".into(),
+                    entity: "buyer".into(),
+                    action: "delete".into(),
+                    entity_id: "b-del-test".into(),
+                    base_updated_at: Some(b_t1.clone()),
+                    payload: serde_json::json!({}),
+                },
+                SyncOperationInput {
+                    op_id: "del-p-ok".into(),
+                    entity: "product".into(),
+                    action: "delete".into(),
+                    entity_id: "p-del-test".into(),
+                    base_updated_at: Some(p_t1.clone()),
+                    payload: serde_json::json!({}),
+                },
+                SyncOperationInput {
+                    op_id: "del-e-ok".into(),
+                    entity: "expense".into(),
+                    action: "delete".into(),
+                    entity_id: "e-del-test".into(),
+                    base_updated_at: Some(e_t1.clone()),
+                    payload: serde_json::json!({}),
+                },
+            ],
+        };
+        let del_first = process_sync_request(&mut conn, fresh_del()).unwrap();
+        assert!(del_first.results.iter().all(|r| r.status == SyncOpStatus::Applied));
+        assert_eq!(del_first.snapshot.customers.len(), 0);
+        assert_eq!(del_first.snapshot.buyers.len(), 0);
+        assert_eq!(del_first.snapshot.products.len(), 0);
+        assert_eq!(del_first.snapshot.expenses.len(), 0);
+
+        let del_retry = process_sync_request(&mut conn, fresh_del()).unwrap();
+        assert!(del_retry.results.iter().all(|r| r.status == SyncOpStatus::Applied));
+        assert_eq!(del_retry.snapshot.customers.len(), 0);
+        assert_eq!(del_retry.snapshot.buyers.len(), 0);
+        assert_eq!(del_retry.snapshot.products.len(), 0);
+        assert_eq!(del_retry.snapshot.expenses.len(), 0);
     }
 }

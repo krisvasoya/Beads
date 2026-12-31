@@ -518,6 +518,59 @@ impl SyncOperationResultStatus {
     }
 }
 
+fn apply_versioned_delete<F>(
+    conn: &mut Connection,
+    table: &str,
+    entity_label: &str,
+    entity_id: &str,
+    base_updated_at: Option<&str>,
+    delete_fn: F,
+) -> SyncOperationResultStatus
+where
+    F: FnOnce(&mut Connection, &str, &str) -> Result<(), String>,
+{
+    let Some(base_ts) = base_updated_at.map(str::trim).filter(|s| !s.is_empty()) else {
+        return SyncOperationResultStatus::rejected(format!(
+            "{entity_label} delete requires baseUpdatedAt."
+        ));
+    };
+
+    let sql = format!(
+        "SELECT updated_at, deleted_locally FROM {table} WHERE id = ?1 AND user_id = ?2"
+    );
+    let current: Option<(String, i64)> = match conn
+        .query_row(&sql, params![entity_id, DEFAULT_LOCAL_USER_ID], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()
+    {
+        Ok(row) => row,
+        Err(e) => return SyncOperationResultStatus::rejected(format!("DB error: {e}")),
+    };
+
+    let Some((cur_updated, deleted_flag)) = current else {
+        return SyncOperationResultStatus::applied_noop(format!(
+            "{entity_label} already removed."
+        ));
+    };
+    if deleted_flag != 0 {
+        return SyncOperationResultStatus::applied_noop(format!(
+            "{entity_label} already removed."
+        ));
+    }
+
+    if base_ts != cur_updated {
+        return SyncOperationResultStatus::conflict(format!(
+            "{entity_label} was modified on desktop since last sync."
+        ));
+    }
+
+    match delete_fn(conn, DEFAULT_LOCAL_USER_ID, entity_id) {
+        Ok(()) => SyncOperationResultStatus::applied(format!("{entity_label} deleted.")),
+        Err(e) => SyncOperationResultStatus::rejected(e),
+    }
+}
+
 fn handle_single_operation(
     conn: &mut Connection,
     op: &SyncOperationInput,
@@ -551,24 +604,14 @@ fn handle_single_operation(
             Ok(p) => apply_customer_update(conn, entity_id, op.base_updated_at.as_deref(), p),
             Err(e) => SyncOperationResultStatus::rejected(format!("Invalid customer payload: {e}")),
         },
-        ("customer", "delete") => {
-            let deleted: Option<i64> = conn
-                .query_row(
-                    "SELECT deleted_locally FROM customers WHERE id = ?1 AND user_id = ?2",
-                    params![entity_id, DEFAULT_LOCAL_USER_ID],
-                    |r| r.get(0),
-                )
-                .optional()
-                .ok()
-                .flatten();
-            if deleted == Some(1) || deleted.is_none() {
-                return SyncOperationResultStatus::applied_noop("Customer already removed.");
-            }
-            match delete_customer(conn, DEFAULT_LOCAL_USER_ID, entity_id) {
-                Ok(()) => SyncOperationResultStatus::applied("Customer deleted."),
-                Err(e) => SyncOperationResultStatus::rejected(e),
-            }
-        }
+        ("customer", "delete") => apply_versioned_delete(
+            conn,
+            "customers",
+            "Customer",
+            entity_id,
+            op.base_updated_at.as_deref(),
+            delete_customer,
+        ),
 
         ("buyer", "create") => match serde_json::from_value::<PartyPayload>(op.payload.clone()) {
             Ok(p) => match create_buyer_with_id(
@@ -590,24 +633,14 @@ fn handle_single_operation(
             Ok(p) => apply_buyer_update(conn, entity_id, op.base_updated_at.as_deref(), p),
             Err(e) => SyncOperationResultStatus::rejected(format!("Invalid buyer payload: {e}")),
         },
-        ("buyer", "delete") => {
-            let deleted: Option<i64> = conn
-                .query_row(
-                    "SELECT deleted_locally FROM buyers WHERE id = ?1 AND user_id = ?2",
-                    params![entity_id, DEFAULT_LOCAL_USER_ID],
-                    |r| r.get(0),
-                )
-                .optional()
-                .ok()
-                .flatten();
-            if deleted == Some(1) || deleted.is_none() {
-                return SyncOperationResultStatus::applied_noop("Buyer already removed.");
-            }
-            match delete_buyer(conn, DEFAULT_LOCAL_USER_ID, entity_id) {
-                Ok(()) => SyncOperationResultStatus::applied("Buyer deleted."),
-                Err(e) => SyncOperationResultStatus::rejected(e),
-            }
-        }
+        ("buyer", "delete") => apply_versioned_delete(
+            conn,
+            "buyers",
+            "Buyer",
+            entity_id,
+            op.base_updated_at.as_deref(),
+            delete_buyer,
+        ),
 
         ("product", "create") => {
             match serde_json::from_value::<ProductPayload>(op.payload.clone()) {
@@ -638,24 +671,14 @@ fn handle_single_operation(
                 }
             }
         }
-        ("product", "delete") => {
-            let deleted: Option<i64> = conn
-                .query_row(
-                    "SELECT deleted_locally FROM products WHERE id = ?1 AND user_id = ?2",
-                    params![entity_id, DEFAULT_LOCAL_USER_ID],
-                    |r| r.get(0),
-                )
-                .optional()
-                .ok()
-                .flatten();
-            if deleted == Some(1) || deleted.is_none() {
-                return SyncOperationResultStatus::applied_noop("Product already removed.");
-            }
-            match delete_product(conn, DEFAULT_LOCAL_USER_ID, entity_id) {
-                Ok(()) => SyncOperationResultStatus::applied("Product deleted."),
-                Err(e) => SyncOperationResultStatus::rejected(e),
-            }
-        }
+        ("product", "delete") => apply_versioned_delete(
+            conn,
+            "products",
+            "Product",
+            entity_id,
+            op.base_updated_at.as_deref(),
+            |c, uid, id| delete_product(c, uid, id),
+        ),
 
         ("expense", "create") => {
             match serde_json::from_value::<ExpensePayload>(op.payload.clone()) {
@@ -684,24 +707,14 @@ fn handle_single_operation(
                 }
             }
         }
-        ("expense", "delete") => {
-            let deleted: Option<i64> = conn
-                .query_row(
-                    "SELECT deleted_locally FROM expenses WHERE id = ?1 AND user_id = ?2",
-                    params![entity_id, DEFAULT_LOCAL_USER_ID],
-                    |r| r.get(0),
-                )
-                .optional()
-                .ok()
-                .flatten();
-            if deleted == Some(1) || deleted.is_none() {
-                return SyncOperationResultStatus::applied_noop("Expense already removed.");
-            }
-            match delete_expense(conn, DEFAULT_LOCAL_USER_ID, entity_id) {
-                Ok(()) => SyncOperationResultStatus::applied("Expense deleted."),
-                Err(e) => SyncOperationResultStatus::rejected(e),
-            }
-        }
+        ("expense", "delete") => apply_versioned_delete(
+            conn,
+            "expenses",
+            "Expense",
+            entity_id,
+            op.base_updated_at.as_deref(),
+            delete_expense,
+        ),
 
         ("invoice", "create") => {
             match serde_json::from_value::<InvoicePayload>(op.payload.clone()) {
