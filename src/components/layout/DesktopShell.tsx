@@ -23,7 +23,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import logoHorizontal from '@/assets/logo-horizontal.png';
+import { ShayonaBrandMark } from '@/components/layout/ShayonaBrandMark';
 import { Button } from '@/components/ui/Button';
 import { formatCurrency } from '@/domain/currency';
 import { useLanguage } from '@/localization';
@@ -130,74 +130,112 @@ export function DesktopShell({ profile, appLockEnabled, children }: DesktopShell
       {/* Persistent Left Sidebar */}
       <aside
         className={`flex shrink-0 flex-col border-r border-[var(--shayona-border)] bg-[var(--shayona-surface-chrome)] transition-[width] duration-200 ${
-          sidebarCollapsed ? 'w-[74px]' : 'w-64'
+          sidebarCollapsed ? 'w-[76px]' : 'w-64'
         }`}
       >
         {/* Brand Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--shayona-border)] px-4 py-4">
-          {!sidebarCollapsed ? (
-            <div className="min-w-0">
-              <img
-                src={logoHorizontal}
-                alt="Shayona Enterprise"
-                className="h-8 w-auto object-contain"
-              />
-              <div className="mt-2 truncate text-[13px] font-bold tracking-tight text-[var(--shayona-text)]">
-                {profile?.shopName || 'Shayona Enterprise'}
-              </div>
-              <div className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-[var(--shayona-jama-bg)] px-2 py-0.5 text-[10px] font-semibold text-[var(--shayona-jama)]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--shayona-jama)]" />
-                <span>{t.nav.localMode}</span>
-              </div>
-            </div>
-          ) : (
-            <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--shayona-accent-soft)] text-sm font-black text-[var(--shayona-accent)]">
-              S
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="rounded-lg p-1.5 text-[var(--shayona-text-secondary)] hover:bg-[var(--shayona-surface-elevated)] hover:text-[var(--shayona-text)] transition-colors cursor-pointer"
-          >
-            {sidebarCollapsed ? (
+        {sidebarCollapsed ? (
+          <div className="flex flex-col items-center gap-2.5 border-b border-[var(--shayona-border)] px-2 py-3.5">
+            <ShayonaBrandMark size="md" />
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              title="Expand sidebar"
+              aria-label="Expand sidebar"
+              className="flex h-8 w-10 items-center justify-center rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] text-[var(--shayona-text-secondary)] hover:border-[var(--shayona-accent)]/50 hover:bg-[var(--shayona-surface-elevated)] hover:text-[var(--shayona-text)] transition-colors cursor-pointer"
+            >
               <PanelLeftOpen className="h-4 w-4" />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" />
-            )}
-          </button>
-        </div>
+            </button>
+          </div>
+        ) : (
+          <div className="border-b border-[var(--shayona-border)] px-4 py-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <ShayonaBrandMark size="md" />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-extrabold tracking-tight text-[var(--shayona-text)]">
+                    {profile?.shopName || 'Shayona Enterprise'}
+                  </div>
+                  <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-[var(--shayona-text-muted)]">
+                    Counter & Ledger
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(true)}
+                title="Collapse sidebar"
+                aria-label="Collapse sidebar"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] text-[var(--shayona-text-secondary)] hover:border-[var(--shayona-accent)]/50 hover:bg-[var(--shayona-surface-elevated)] hover:text-[var(--shayona-text)] transition-colors cursor-pointer"
+              >
+                <PanelLeftClose className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="inline-flex w-full items-center gap-1.5 rounded-xl border border-[var(--shayona-jama-border)] bg-[var(--shayona-jama-bg)] px-2.5 py-1 text-[10px] font-semibold text-[var(--shayona-jama)]">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--shayona-jama)]" />
+              <span className="truncate">{t.nav.localMode}</span>
+            </div>
+          </div>
+        )}
 
         {/* Navigation Links */}
-        <nav className="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Primary navigation">
+        <nav
+          className={`flex-1 overflow-y-auto ${
+            sidebarCollapsed ? 'space-y-1.5 px-2.5 py-3' : 'space-y-1 p-3'
+          }`}
+          aria-label="Primary navigation"
+        >
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeRoute === item.id;
+            if (sidebarCollapsed) {
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={item.label}
+                  aria-label={item.label}
+                  onClick={() => setActiveRoute(item.id)}
+                  className={`mx-auto flex h-10 w-10 items-center justify-center rounded-xl transition-all cursor-pointer ${
+                    isActive
+                      ? 'bg-[var(--shayona-accent)] text-white shadow-sm ring-2 ring-[var(--shayona-accent-soft)]'
+                      : 'text-[var(--shayona-text-secondary)] hover:bg-[var(--shayona-surface-elevated)] hover:text-[var(--shayona-text)]'
+                  }`}
+                >
+                  <Icon className="h-[18px] w-[18px] shrink-0" />
+                </button>
+              );
+            }
+
             return (
               <button
                 key={item.id}
                 type="button"
-                title={sidebarCollapsed ? item.label : undefined}
                 onClick={() => setActiveRoute(item.id)}
-                className={`group relative flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-all cursor-pointer ${
-                  sidebarCollapsed ? 'justify-center px-2' : ''
-                } ${
+                className={`group relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition-all cursor-pointer ${
                   isActive
-                    ? 'bg-[var(--shayona-accent-soft)] text-[var(--shayona-accent)] font-semibold'
-                    : 'text-[var(--shayona-text-secondary)] hover:bg-[var(--shayona-surface-subtle)] hover:text-[var(--shayona-text)]'
+                    ? 'border border-[var(--shayona-accent)]/25 bg-[var(--shayona-accent-soft)] text-[var(--shayona-accent)] font-semibold'
+                    : 'border border-transparent text-[var(--shayona-text-secondary)] hover:bg-[var(--shayona-surface-elevated)] hover:text-[var(--shayona-text)]'
                 }`}
               >
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[var(--shayona-accent)]"
+                    className="absolute left-1 top-2 bottom-2 w-[3px] rounded-full bg-[var(--shayona-accent)]"
                   />
                 )}
-                <Icon className="h-4 w-4 shrink-0" />
-                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                <span
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                    isActive
+                      ? 'bg-[var(--shayona-accent)] text-white shadow-xs'
+                      : 'bg-[var(--shayona-surface-subtle)] text-[var(--shayona-text-secondary)] group-hover:bg-[var(--shayona-surface)] group-hover:text-[var(--shayona-text)]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                </span>
+                <span className="truncate">{item.label}</span>
               </button>
             );
           })}
@@ -211,7 +249,7 @@ export function DesktopShell({ profile, appLockEnabled, children }: DesktopShell
                 <span className="truncate text-xs font-bold text-[var(--shayona-text)]">
                   {profile?.name || 'Shop Counter'}
                 </span>
-                <span className="rounded bg-[var(--shayona-jama-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--shayona-jama)]">
+                <span className="rounded-md bg-[var(--shayona-jama-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--shayona-jama)]">
                   SQLite
                 </span>
               </div>
@@ -220,9 +258,15 @@ export function DesktopShell({ profile, appLockEnabled, children }: DesktopShell
               </div>
             </div>
           ) : (
-            <div className="flex justify-center">
-              <Database className="h-4 w-4 text-[var(--shayona-jama)]" />
-            </div>
+            <button
+              type="button"
+              onClick={() => setActiveRoute('backups')}
+              title={t.nav.localMode}
+              aria-label={t.nav.localMode}
+              className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--shayona-jama-border)] bg-[var(--shayona-jama-bg)] text-[var(--shayona-jama)] hover:opacity-90 cursor-pointer"
+            >
+              <Database className="h-4 w-4" />
+            </button>
           )}
         </div>
       </aside>

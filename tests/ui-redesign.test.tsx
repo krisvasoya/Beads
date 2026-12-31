@@ -398,4 +398,19 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
 
     openSpy.mockRestore();
   });
+
+  it('toggles sidebar collapsed and expanded states cleanly with full accessible labels', async () => {
+    render(<App />);
+    const collapseBtn = await screen.findByRole('button', { name: /Collapse sidebar/i });
+    fireEvent.click(collapseBtn);
+
+    const expandBtn = await screen.findByRole('button', { name: /Expand sidebar/i });
+    expect(expandBtn).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: /Primary navigation/i });
+    expect(within(nav).getByRole('button', { name: 'Dashboard' })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Invoices' })).toBeInTheDocument();
+
+    fireEvent.click(expandBtn);
+    expect(await screen.findByRole('button', { name: /Collapse sidebar/i })).toBeInTheDocument();
+  });
 });

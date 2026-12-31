@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { AlertCircle, KeyRound, Lock } from 'lucide-react';
-import logoHorizontal from '@/assets/logo-horizontal.png';
+import { ShayonaBrandMark } from '@/components/layout/ShayonaBrandMark';
 import { Button } from '@/components/ui/Button';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { useLanguage } from '@/localization';
@@ -54,19 +54,16 @@ export function AppLockOverlay({ shopName, operators }: AppLockOverlayProps) {
     >
       <div className="shayona-popup-enter w-full max-w-md rounded-2xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-7 shadow-[var(--shayona-shadow-popup)]">
         <div className="flex flex-col items-center text-center mb-6">
-          <img
-            src={logoHorizontal}
-            alt="Shayona Enterprise"
-            className="h-10 w-auto object-contain mb-3"
-          />
-          <div className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[var(--shayona-accent-soft)] text-[var(--shayona-accent)] mb-3">
-            <Lock className="h-5 w-5" />
+          <ShayonaBrandMark size="lg" className="mb-3" />
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--shayona-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--shayona-accent)] mb-2">
+            <Lock className="h-3.5 w-3.5" />
+            <span>{shopName}</span>
           </div>
           <h1 id="app-lock-title" className="text-lg font-bold">
             {t.security.unlockTitle}
           </h1>
           <p className="mt-1 text-xs text-[var(--shayona-text-secondary)]">
-            {shopName} · {t.security.unlockSubtitle}
+            {t.security.unlockSubtitle}
           </p>
         </div>
 

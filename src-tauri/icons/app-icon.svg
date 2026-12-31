@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="shayonaBg" x1="48" y1="36" x2="464" y2="476" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14B89A" />
+      <stop offset="52%" stop-color="#0F9D83" />
+      <stop offset="100%" stop-color="#086E5C" />
+    </linearGradient>
+    <linearGradient id="shayonaSheen" x1="256" y1="36" x2="256" y2="280" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded square jewel tile -->
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#shayonaBg)" />
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#shayonaSheen)" />
+  <rect x="30" y="30" width="452" height="452" rx="102" stroke="#32D6A0" stroke-opacity="0.48" stroke-width="8" />
+
+  <!-- Outer faceted hexagon -->
+  <path
+    d="M256 76L412 166V346L256 436L100 346V166L256 76Z"
+    stroke="#FFFFFF"
+    stroke-opacity="0.42"
+    stroke-width="14"
+    stroke-linejoin="round"
+  />
+  <!-- Inner facet -->
+  <path
+    d="M256 116L377 186V326L256 396L135 326V186L256 116Z"
+    fill="#FFFFFF"
+    fill-opacity="0.08"
+    stroke="#FFFFFF"
+    stroke-opacity="0.22"
+    stroke-width="8"
+    stroke-linejoin="round"
+  />
+  <!-- Bold stylized S monogram -->
+  <path
+    d="M312 197C312 175 288 161 256 161C221 161 198 177 198 202C198 229 223 239 258 247C294 256 318 268 318 299C318 329 291 348 252 348C217 348 193 331 190 307"
+    stroke="#FFFFFF"
+    stroke-width="32"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Top crown bead -->
+  <circle cx="256" cy="108" r="15" fill="#FFFFFF" fill-opacity="0.92" />
+</svg>
