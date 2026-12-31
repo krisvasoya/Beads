@@ -5,8 +5,8 @@ import { DatePicker, DateRangePicker } from '@/components/ui/DatePicker';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { PrintableInvoiceSheet } from '@/components/invoices/PrintableInvoiceSheet';
 import {
-  buildWhatsAppInvoiceMessage,
-  buildWhatsAppShareUrl,
+  buildMinimalInvoicePdfHtml,
+  buildWhatsAppChatUrl,
   formatWhatsAppPhoneDigits,
 } from '@/domain/whatsappShare';
 import { SalesAnalyticsCharts } from '@/features/dashboard/SalesAnalyticsCharts';
@@ -311,7 +311,7 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
     expect(text).not.toMatch(/[\u0A80-\u0AFF]/);
   });
 
-  it('builds formatted WhatsApp invoice URLs and supports Send on WhatsApp on save and in Invoice History', async () => {
+  it('generates minimal A4 PDF HTML and opens clean WhatsApp chat URLs on save and in Invoice History', async () => {
     expect(formatWhatsAppPhoneDigits('9825098250')).toBe('919825098250');
     expect(formatWhatsAppPhoneDigits('+91 98250 98250')).toBe('919825098250');
     expect(formatWhatsAppPhoneDigits(null)).toBeNull();
@@ -331,20 +331,22 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
       notes: null,
     });
 
-    const waMsg = buildWhatsAppInvoiceMessage(created, null);
-    expect(waMsg).toContain('*SHAYONA BEADS*');
-    expect(waMsg).toContain('*INVOICE: #INV-0001*');
-    expect(waMsg).toContain('Billed To: Piyush Bhai');
-    expect(waMsg).toContain('1. 3.8 rose gold (75 x ₹749.60) = ₹56,220.00');
-    expect(waMsg).toContain('*TOTAL: ₹82,703.00*');
-    expect(waMsg).not.toContain('Baki');
+    const pdfHtml = buildMinimalInvoicePdfHtml(created, null);
+    expect(pdfHtml).toContain('SHAYONA BEADS');
+    expect(pdfHtml).toContain('INV-0001');
+    expect(pdfHtml).toContain('Piyush Bhai');
+    expect(pdfHtml).toContain('3.8 rose gold');
+    expect(pdfHtml).toContain('₹82,703.00');
+    expect(pdfHtml).not.toContain('<script');
+    expect(pdfHtml).not.toContain('Baki');
+    expect(pdfHtml).not.toContain('Shayona Enterprise');
 
-    const waUrl = buildWhatsAppShareUrl(created, null);
-    expect(waUrl.startsWith('https://wa.me/919825098250?text=')).toBe(true);
+    expect(buildWhatsAppChatUrl(created.partyPhone)).toBe('https://wa.me/919825098250');
+    expect(buildWhatsAppChatUrl(null)).toBe('https://wa.me/');
 
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
 
-    // 1. Test Send on WhatsApp in Counter Billing Receipt Modal right after saving
+    // 1. Test Send PDF on WhatsApp in Counter Billing Receipt Modal right after saving
     useWorkspaceStore.setState({ activeRoute: 'billing' });
     render(<App />);
 
@@ -358,13 +360,9 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save & Generate Bill/i }));
 
     const receiptDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(receiptDialog).getByRole('button', { name: /Send on WhatsApp/i }));
+    fireEvent.click(within(receiptDialog).getByRole('button', { name: /Send PDF on WhatsApp/i }));
     await waitFor(() => {
-      expect(openSpy).toHaveBeenCalledWith(
-        expect.stringMatching(/^https:\/\/wa\.me\/\?text=/),
-        '_blank',
-        'noopener,noreferrer',
-      );
+      expect(openSpy).toHaveBeenCalledWith('https://wa.me/', '_blank', 'noopener,noreferrer');
     });
     const closeBtns = within(receiptDialog).getAllByRole('button', { name: /^Close$/i });
     fireEvent.click(closeBtns[closeBtns.length - 1]!);
@@ -378,7 +376,7 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
     fireEvent.click(rowWaBtn);
     await waitFor(() => {
       expect(openSpy).toHaveBeenCalledWith(
-        expect.stringMatching(/^https:\/\/wa\.me\/919825098250\?text=/),
+        'https://wa.me/919825098250',
         '_blank',
         'noopener,noreferrer',
       );
@@ -386,11 +384,11 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
 
     openSpy.mockClear();
     fireEvent.click(screen.getByRole('button', { name: '#INV-0001' }));
-    const detailWaBtn = await screen.findByRole('button', { name: /Send on WhatsApp/i });
+    const detailWaBtn = await screen.findByRole('button', { name: /Send PDF on WhatsApp/i });
     fireEvent.click(detailWaBtn);
     await waitFor(() => {
       expect(openSpy).toHaveBeenCalledWith(
-        expect.stringMatching(/^https:\/\/wa\.me\/919825098250\?text=/),
+        'https://wa.me/919825098250',
         '_blank',
         'noopener,noreferrer',
       );

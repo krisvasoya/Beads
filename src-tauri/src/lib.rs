@@ -1,4 +1,5 @@
 pub mod db;
+pub mod pdf_export;
 
 use serde::Serialize;
 use tauri::Manager;
@@ -84,6 +85,26 @@ fn open_whatsapp_url(url: String) -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+fn export_invoice_html_to_pdf(
+    invoice_number: String,
+    party_name: String,
+    html: String,
+    copy_file_to_clipboard: bool,
+) -> Result<String, String> {
+    pdf_export::export_invoice_html_to_pdf_impl(
+        &invoice_number,
+        &party_name,
+        &html,
+        copy_file_to_clipboard,
+    )
+}
+
+#[tauri::command]
+fn reveal_invoice_pdf(pdf_path: String) -> Result<(), String> {
+    pdf_export::reveal_invoice_pdf_impl(&pdf_path)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -110,6 +131,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_runtime_info,
             open_whatsapp_url,
+            export_invoice_html_to_pdf,
+            reveal_invoice_pdf,
             db::commands::db_get_status,
             db::commands::db_get_profile,
             db::commands::db_update_profile,

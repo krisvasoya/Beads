@@ -16,7 +16,7 @@ import { formatPhoneDisplay } from '@/domain/phone';
 import { useInvoiceDetail, useInvoices } from '@/features/billing/hooks';
 import { useLanguage } from '@/localization';
 import { dbService } from '@/services/db.service';
-import { shareInvoiceOnWhatsApp } from '@/services/whatsapp.service';
+import { revealSavedInvoicePdf, shareInvoiceOnWhatsApp } from '@/services/whatsapp.service';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { InvoiceDetailRecord, ShopProfile } from '@/types/billing';
 import { RecordPaymentModal } from '@/components/invoices/RecordPaymentModal';
@@ -45,9 +45,11 @@ export function InvoicesPage({ onPrintInvoice, profile = null }: InvoicesPagePro
   const [endDate, setEndDate] = useState('');
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [sharingInvoiceId, setSharingInvoiceId] = useState<string | null>(null);
-  const [shareFeedback, setShareFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
-    null,
-  );
+  const [shareFeedback, setShareFeedback] = useState<{
+    kind: 'ok' | 'err';
+    text: string;
+    pdfPath?: string | null;
+  } | null>(null);
 
   const handleWhatsAppShare = async (invoiceOrId: InvoiceDetailRecord | string) => {
     const targetId = typeof invoiceOrId === 'string' ? invoiceOrId : invoiceOrId.id;
@@ -59,8 +61,12 @@ export function InvoicesPage({ onPrintInvoice, profile = null }: InvoicesPagePro
         typeof invoiceOrId === 'string'
           ? await dbService.getInvoiceDetail(activeUserId, invoiceOrId)
           : invoiceOrId;
-      await shareInvoiceOnWhatsApp(detail, profile);
-      setShareFeedback({ kind: 'ok', text: t.invoices.whatsappOpenedNote });
+      const res = await shareInvoiceOnWhatsApp(detail, profile);
+      setShareFeedback({
+        kind: 'ok',
+        text: t.invoices.whatsappOpenedNote,
+        pdfPath: res.pdfPath,
+      });
     } catch (err) {
       setShareFeedback({
         kind: 'err',
@@ -192,13 +198,22 @@ export function InvoicesPage({ onPrintInvoice, profile = null }: InvoicesPagePro
         {shareFeedback && (
           <div
             role="status"
-            className={`rounded-xl border px-4 py-2 text-xs font-semibold ${
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2 text-xs font-semibold ${
               shareFeedback.kind === 'ok'
                 ? 'border-[var(--shayona-jama-border)] bg-[var(--shayona-jama-bg)] text-[var(--shayona-jama)]'
                 : 'border-[var(--shayona-baki-border)] bg-[var(--shayona-baki-bg)] text-[var(--shayona-baki)]'
             }`}
           >
-            {shareFeedback.text}
+            <span>{shareFeedback.text}</span>
+            {shareFeedback.pdfPath && (
+              <button
+                type="button"
+                onClick={() => void revealSavedInvoicePdf(shareFeedback.pdfPath!)}
+                className="rounded border border-current px-2.5 py-0.5 text-[11px] font-bold hover:opacity-80 cursor-pointer"
+              >
+                {t.invoices.whatsappShowPdfBtn}
+              </button>
+            )}
           </div>
         )}
 
@@ -482,13 +497,22 @@ export function InvoicesPage({ onPrintInvoice, profile = null }: InvoicesPagePro
       {shareFeedback && (
         <div
           role="status"
-          className={`rounded-xl border px-4 py-2 text-xs font-semibold ${
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2 text-xs font-semibold ${
             shareFeedback.kind === 'ok'
               ? 'border-[var(--shayona-jama-border)] bg-[var(--shayona-jama-bg)] text-[var(--shayona-jama)]'
               : 'border-[var(--shayona-baki-border)] bg-[var(--shayona-baki-bg)] text-[var(--shayona-baki)]'
           }`}
         >
-          {shareFeedback.text}
+          <span>{shareFeedback.text}</span>
+          {shareFeedback.pdfPath && (
+            <button
+              type="button"
+              onClick={() => void revealSavedInvoicePdf(shareFeedback.pdfPath!)}
+              className="rounded border border-current px-2.5 py-0.5 text-[11px] font-bold hover:opacity-80 cursor-pointer"
+            >
+              {t.invoices.whatsappShowPdfBtn}
+            </button>
+          )}
         </div>
       )}
 
@@ -596,7 +620,7 @@ export function InvoicesPage({ onPrintInvoice, profile = null }: InvoicesPagePro
                         className="inline-flex items-center gap-1 rounded-lg border border-[#16a34a]/40 bg-[#16a34a]/10 px-2.5 py-1 text-xs font-semibold text-[#16a34a] dark:text-[#4ade80] hover:bg-[#16a34a]/20 disabled:opacity-50 cursor-pointer"
                       >
                         <MessageCircle className="h-3.5 w-3.5" />
-                        <span>WhatsApp</span>
+                        <span>WhatsApp PDF</span>
                       </button>
                       <button
                         type="button"

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CheckCircle2, MessageCircle, Plus, Printer, X } from 'lucide-react';
 import { formatCurrency } from '@/domain/currency';
 import { useLanguage } from '@/localization';
-import { shareInvoiceOnWhatsApp } from '@/services/whatsapp.service';
+import { revealSavedInvoicePdf, shareInvoiceOnWhatsApp } from '@/services/whatsapp.service';
 import { InvoiceDetailRecord, ShopProfile } from '@/types/billing';
 import { PrintableInvoiceSheet } from './PrintableInvoiceSheet';
 
@@ -23,7 +23,11 @@ export function InvoiceReceiptModal({
 }: InvoiceReceiptModalProps) {
   const { t } = useLanguage();
   const [waBusy, setWaBusy] = useState(false);
-  const [waStatus, setWaStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [waStatus, setWaStatus] = useState<{
+    kind: 'ok' | 'err';
+    text: string;
+    pdfPath?: string | null;
+  } | null>(null);
 
   if (!invoice) return null;
 
@@ -32,8 +36,12 @@ export function InvoiceReceiptModal({
     setWaBusy(true);
     setWaStatus(null);
     try {
-      await shareInvoiceOnWhatsApp(invoice, profile);
-      setWaStatus({ kind: 'ok', text: t.receipt.whatsappOpenedNote });
+      const res = await shareInvoiceOnWhatsApp(invoice, profile);
+      setWaStatus({
+        kind: 'ok',
+        text: t.receipt.whatsappOpenedNote,
+        pdfPath: res.pdfPath,
+      });
     } catch (err) {
       setWaStatus({
         kind: 'err',
@@ -129,15 +137,26 @@ export function InvoiceReceiptModal({
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--shayona-border)] px-6 py-4 bg-[var(--shayona-surface)]">
           <div className="min-w-0 space-y-0.5">
             {waStatus && (
-              <p
-                className={`text-xs font-semibold ${
-                  waStatus.kind === 'ok'
-                    ? 'text-[var(--shayona-jama)]'
-                    : 'text-[var(--shayona-baki)]'
-                }`}
-              >
-                {waStatus.text}
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p
+                  className={`text-xs font-semibold ${
+                    waStatus.kind === 'ok'
+                      ? 'text-[var(--shayona-jama)]'
+                      : 'text-[var(--shayona-baki)]'
+                  }`}
+                >
+                  {waStatus.text}
+                </p>
+                {waStatus.pdfPath && (
+                  <button
+                    type="button"
+                    onClick={() => void revealSavedInvoicePdf(waStatus.pdfPath!)}
+                    className="rounded border border-[var(--shayona-jama-border)] px-2 py-0.5 text-[11px] font-semibold text-[var(--shayona-jama)] hover:underline cursor-pointer"
+                  >
+                    {t.receipt.whatsappShowPdfBtn}
+                  </button>
+                )}
+              </div>
             )}
             <p className="text-[11px] text-[var(--shayona-text-muted)]">
               {t.receipt.printDialogTip}
