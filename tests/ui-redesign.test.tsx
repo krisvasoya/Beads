@@ -4,6 +4,11 @@ import { App } from '@/App';
 import { DatePicker, DateRangePicker } from '@/components/ui/DatePicker';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { PrintableInvoiceSheet } from '@/components/invoices/PrintableInvoiceSheet';
+import {
+  buildWhatsAppInvoiceMessage,
+  buildWhatsAppShareUrl,
+  formatWhatsAppPhoneDigits,
+} from '@/domain/whatsappShare';
 import { SalesAnalyticsCharts } from '@/features/dashboard/SalesAnalyticsCharts';
 import { DEFAULT_LOCAL_USER_ID, dbService, resetPreviewStoreForTests } from '@/services/db.service';
 import { useLanguage, useLanguageStore } from '@/localization';
@@ -304,5 +309,93 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
     expect(text).not.toContain('AUTHORIZED SIGNATORY');
     expect(text).not.toContain('Urgent delivery before 6 PM');
     expect(text).not.toMatch(/[\u0A80-\u0AFF]/);
+  });
+
+  it('builds formatted WhatsApp invoice URLs and supports Send on WhatsApp on save and in Invoice History', async () => {
+    expect(formatWhatsAppPhoneDigits('9825098250')).toBe('919825098250');
+    expect(formatWhatsAppPhoneDigits('+91 98250 98250')).toBe('919825098250');
+    expect(formatWhatsAppPhoneDigits(null)).toBeNull();
+
+    const created = await dbService.createInvoice(DEFAULT_LOCAL_USER_ID, {
+      id: null,
+      invoiceNumber: 'INV-0001',
+      invoiceDate: '2027-01-01',
+      customerId: null,
+      walkInCustomerName: 'Piyush Bhai',
+      walkInCustomerPhone: '9825098250',
+      items: [
+        { itemName: '3.8 rose gold', quantity: 75, rate: 74960 },
+        { itemName: '2.5 mm rose gold', quantity: 50, rate: 52966 },
+      ],
+      paidAmount: 0,
+      notes: null,
+    });
+
+    const waMsg = buildWhatsAppInvoiceMessage(created, null);
+    expect(waMsg).toContain('*SHAYONA BEADS*');
+    expect(waMsg).toContain('*INVOICE: #INV-0001*');
+    expect(waMsg).toContain('Billed To: Piyush Bhai');
+    expect(waMsg).toContain('1. 3.8 rose gold (75 x ₹749.60) = ₹56,220.00');
+    expect(waMsg).toContain('*TOTAL: ₹82,703.00*');
+    expect(waMsg).not.toContain('Baki');
+
+    const waUrl = buildWhatsAppShareUrl(created, null);
+    expect(waUrl.startsWith('https://wa.me/919825098250?text=')).toBe(true);
+
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    // 1. Test Send on WhatsApp in Counter Billing Receipt Modal right after saving
+    useWorkspaceStore.setState({ activeRoute: 'billing' });
+    render(<App />);
+
+    fireEvent.change(await screen.findByLabelText(/Walk-In Customer Name/i), {
+      target: { value: 'Ramesh Bhai' },
+    });
+    fireEvent.change(screen.getByLabelText('Item 1 description'), {
+      target: { value: 'Gold Beads' },
+    });
+    fireEvent.change(screen.getByLabelText('Item 1 rate'), { target: { value: '500' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save & Generate Bill/i }));
+
+    const receiptDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(receiptDialog).getByRole('button', { name: /Send on WhatsApp/i }));
+    await waitFor(() => {
+      expect(openSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/^https:\/\/wa\.me\/\?text=/),
+        '_blank',
+        'noopener,noreferrer',
+      );
+    });
+    const closeBtns = within(receiptDialog).getAllByRole('button', { name: /^Close$/i });
+    fireEvent.click(closeBtns[closeBtns.length - 1]!);
+
+    // 2. Test WhatsApp button in Invoice History list row and inside Invoice Detail
+    openSpy.mockClear();
+    const nav = screen.getByRole('navigation', { name: /Primary navigation/i });
+    fireEvent.click(within(nav).getByRole('button', { name: /^Invoices$/i }));
+
+    const rowWaBtn = await screen.findByRole('button', { name: 'Send #INV-0001 on WhatsApp' });
+    fireEvent.click(rowWaBtn);
+    await waitFor(() => {
+      expect(openSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/^https:\/\/wa\.me\/919825098250\?text=/),
+        '_blank',
+        'noopener,noreferrer',
+      );
+    });
+
+    openSpy.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '#INV-0001' }));
+    const detailWaBtn = await screen.findByRole('button', { name: /Send on WhatsApp/i });
+    fireEvent.click(detailWaBtn);
+    await waitFor(() => {
+      expect(openSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/^https:\/\/wa\.me\/919825098250\?text=/),
+        '_blank',
+        'noopener,noreferrer',
+      );
+    });
+
+    openSpy.mockRestore();
   });
 });

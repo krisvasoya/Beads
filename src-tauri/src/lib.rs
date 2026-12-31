@@ -28,6 +28,62 @@ fn get_app_runtime_info() -> AppRuntimeInfo {
     build_runtime_info()
 }
 
+pub fn validate_whatsapp_url(url: &str) -> Result<(), String> {
+    if url.is_empty() || url.len() > 8000 {
+        return Err("Invalid WhatsApp share URL length.".to_string());
+    }
+    if url.chars().any(|c| c == '\r' || c == '\n' || c == '\0') {
+        return Err("WhatsApp share URL contains invalid control characters.".to_string());
+    }
+    if !(url.starts_with("https://wa.me/") || url.starts_with("https://api.whatsapp.com/send?")) {
+        return Err("Only official https://wa.me/ links are permitted.".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_whatsapp_url(url: String) -> Result<(), String> {
+    validate_whatsapp_url(&url)?;
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Start-Process -FilePath $env:SHAYONA_WA_URL",
+            ])
+            .env("SHAYONA_WA_URL", &url)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to open WhatsApp: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("Failed to open WhatsApp: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&url)
+            .spawn()
+            .map_err(|e| format!("Failed to open WhatsApp: {e}"))?;
+        Ok(())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -53,6 +109,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_runtime_info,
+            open_whatsapp_url,
             db::commands::db_get_status,
             db::commands::db_get_profile,
             db::commands::db_update_profile,
@@ -115,5 +172,15 @@ mod tests {
         assert!(info.is_tauri);
         assert!(!info.platform.is_empty());
         assert!(!info.arch.is_empty());
+    }
+
+    #[test]
+    fn validate_whatsapp_url_allows_only_official_https_links() {
+        assert!(validate_whatsapp_url("https://wa.me/919898967433?text=Hello%20Bill").is_ok());
+        assert!(validate_whatsapp_url("https://wa.me/?text=Hello").is_ok());
+        assert!(validate_whatsapp_url("http://wa.me/919898967433").is_err());
+        assert!(validate_whatsapp_url("file:///C:/Windows/System32/calc.exe").is_err());
+        assert!(validate_whatsapp_url("https://example.com/?x=1").is_err());
+        assert!(validate_whatsapp_url("https://wa.me/919898967433\ncalc.exe").is_err());
     }
 }

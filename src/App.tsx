@@ -99,7 +99,9 @@ function ShayonaWorkspace() {
           {activeRoute === 'billing' && (
             <CounterBillingPage onPrintInvoice={handlePrintInvoice} profile={profile} />
           )}
-          {activeRoute === 'invoices' && <InvoicesPage onPrintInvoice={handlePrintInvoice} />}
+          {activeRoute === 'invoices' && (
+            <InvoicesPage onPrintInvoice={handlePrintInvoice} profile={profile} />
+          )}
           {activeRoute === 'customers' && <CustomersPage />}
           {activeRoute === 'buyers' && <BuyersPage />}
           {activeRoute === 'products' && <ProductsPage />}

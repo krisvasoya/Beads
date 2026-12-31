@@ -231,8 +231,8 @@ export function DesktopShell({ profile, appLockEnabled, children }: DesktopShell
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Top Bar */}
         <header className="flex h-15 shrink-0 items-center justify-between gap-4 border-b border-[var(--shayona-border)] bg-[var(--shayona-surface-chrome)] px-5">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="truncate text-base font-bold tracking-tight text-[var(--shayona-text)]">
+          <div className="flex shrink-0 items-center gap-3">
+            <div className="whitespace-nowrap text-base font-bold tracking-tight text-[var(--shayona-text)]">
               {activeTitle}
             </div>
           </div>

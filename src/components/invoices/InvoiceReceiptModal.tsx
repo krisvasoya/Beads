@@ -1,6 +1,8 @@
-import { CheckCircle2, Plus, Printer, X } from 'lucide-react';
+import { useState } from 'react';
+import { CheckCircle2, MessageCircle, Plus, Printer, X } from 'lucide-react';
 import { formatCurrency } from '@/domain/currency';
 import { useLanguage } from '@/localization';
+import { shareInvoiceOnWhatsApp } from '@/services/whatsapp.service';
 import { InvoiceDetailRecord, ShopProfile } from '@/types/billing';
 import { PrintableInvoiceSheet } from './PrintableInvoiceSheet';
 
@@ -20,8 +22,27 @@ export function InvoiceReceiptModal({
   onClose,
 }: InvoiceReceiptModalProps) {
   const { t } = useLanguage();
+  const [waBusy, setWaBusy] = useState(false);
+  const [waStatus, setWaStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   if (!invoice) return null;
+
+  const handleShareWhatsApp = async () => {
+    if (waBusy) return;
+    setWaBusy(true);
+    setWaStatus(null);
+    try {
+      await shareInvoiceOnWhatsApp(invoice, profile);
+      setWaStatus({ kind: 'ok', text: t.receipt.whatsappOpenedNote });
+    } catch (err) {
+      setWaStatus({
+        kind: 'err',
+        text: err instanceof Error ? err.message : t.receipt.whatsappError,
+      });
+    } finally {
+      setWaBusy(false);
+    }
+  };
 
   return (
     <div
@@ -106,29 +127,51 @@ export function InvoiceReceiptModal({
 
         {/* Modal Footer (hidden in print) */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--shayona-border)] px-6 py-4 bg-[var(--shayona-surface)]">
-          <p className="text-[11px] text-[var(--shayona-text-muted)]">
-            {t.receipt.printDialogTip}
-          </p>
-          <div className="flex items-center gap-3 ml-auto">
+          <div className="min-w-0 space-y-0.5">
+            {waStatus && (
+              <p
+                className={`text-xs font-semibold ${
+                  waStatus.kind === 'ok'
+                    ? 'text-[var(--shayona-jama)]'
+                    : 'text-[var(--shayona-baki)]'
+                }`}
+              >
+                {waStatus.text}
+              </p>
+            )}
+            <p className="text-[11px] text-[var(--shayona-text-muted)]">
+              {t.receipt.printDialogTip}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 ml-auto">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-[var(--shayona-border)] px-4 py-2 text-sm font-medium hover:bg-[var(--shayona-surface-subtle)]"
+              className="rounded-lg border border-[var(--shayona-border)] px-4 py-2 text-sm font-medium hover:bg-[var(--shayona-surface-subtle)] cursor-pointer"
             >
               {t.receipt.closeBtn}
             </button>
             <button
               type="button"
               onClick={onNewBill}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] px-4 py-2 text-sm font-semibold hover:opacity-90"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] px-4 py-2 text-sm font-semibold hover:opacity-90 cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               {t.receipt.newBillBtn}
             </button>
             <button
               type="button"
+              disabled={waBusy}
+              onClick={() => void handleShareWhatsApp()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#16a34a] px-4 py-2 text-sm font-semibold text-white hover:bg-[#15803d] disabled:opacity-50 cursor-pointer"
+            >
+              <MessageCircle className="h-4 w-4" />
+              {waBusy ? t.receipt.whatsappSending : t.receipt.whatsappShareBtn}
+            </button>
+            <button
+              type="button"
               onClick={onPrint}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--shayona-accent)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--shayona-accent)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 cursor-pointer"
             >
               <Printer className="h-4 w-4" />
               {t.receipt.printBillBtn}

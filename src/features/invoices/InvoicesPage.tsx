@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   IndianRupee,
+  MessageCircle,
   Printer,
   ReceiptText,
   RotateCcw,
@@ -14,8 +15,10 @@ import { formatCurrency } from '@/domain/currency';
 import { formatPhoneDisplay } from '@/domain/phone';
 import { useInvoiceDetail, useInvoices } from '@/features/billing/hooks';
 import { useLanguage } from '@/localization';
+import { dbService } from '@/services/db.service';
+import { shareInvoiceOnWhatsApp } from '@/services/whatsapp.service';
 import { useWorkspaceStore } from '@/store/workspaceStore';
-import { InvoiceDetailRecord } from '@/types/billing';
+import { InvoiceDetailRecord, ShopProfile } from '@/types/billing';
 import { RecordPaymentModal } from '@/components/invoices/RecordPaymentModal';
 import { Card } from '@/components/ui/Card';
 import { DateRangePicker } from '@/components/ui/DatePicker';
@@ -23,9 +26,10 @@ import { Dropdown } from '@/components/ui/Dropdown';
 
 interface InvoicesPageProps {
   onPrintInvoice: (invoice: InvoiceDetailRecord) => void;
+  profile?: ShopProfile | null;
 }
 
-export function InvoicesPage({ onPrintInvoice }: InvoicesPageProps) {
+export function InvoicesPage({ onPrintInvoice, profile = null }: InvoicesPageProps) {
   const { t } = useLanguage();
   const activeUserId = useWorkspaceStore((s) => s.activeUserId);
   const selectedInvoiceId = useWorkspaceStore((s) => s.selectedInvoiceId);
@@ -40,6 +44,32 @@ export function InvoicesPage({ onPrintInvoice }: InvoicesPageProps) {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [sharingInvoiceId, setSharingInvoiceId] = useState<string | null>(null);
+  const [shareFeedback, setShareFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null,
+  );
+
+  const handleWhatsAppShare = async (invoiceOrId: InvoiceDetailRecord | string) => {
+    const targetId = typeof invoiceOrId === 'string' ? invoiceOrId : invoiceOrId.id;
+    if (sharingInvoiceId) return;
+    setSharingInvoiceId(targetId);
+    setShareFeedback(null);
+    try {
+      const detail =
+        typeof invoiceOrId === 'string'
+          ? await dbService.getInvoiceDetail(activeUserId, invoiceOrId)
+          : invoiceOrId;
+      await shareInvoiceOnWhatsApp(detail, profile);
+      setShareFeedback({ kind: 'ok', text: t.invoices.whatsappOpenedNote });
+    } catch (err) {
+      setShareFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : t.invoices.whatsappError,
+      });
+    } finally {
+      setSharingInvoiceId(null);
+    }
+  };
 
   const filters = useMemo(
     () => ({
@@ -134,17 +164,43 @@ export function InvoicesPage({ onPrintInvoice }: InvoicesPageProps) {
             )}
 
             {invoiceDetail && (
-              <button
-                type="button"
-                onClick={() => onPrintInvoice(invoiceDetail)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--shayona-accent)] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                {t.invoices.printInvoiceBtn}
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={sharingInvoiceId === invoiceDetail.id}
+                  onClick={() => void handleWhatsAppShare(invoiceDetail)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#16a34a] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#15803d] disabled:opacity-50 cursor-pointer"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  {sharingInvoiceId === invoiceDetail.id
+                    ? t.invoices.whatsappSending
+                    : t.invoices.whatsappShareBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPrintInvoice(invoiceDetail)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--shayona-accent)] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  {t.invoices.printInvoiceBtn}
+                </button>
+              </>
             )}
           </div>
         </div>
+
+        {shareFeedback && (
+          <div
+            role="status"
+            className={`rounded-xl border px-4 py-2 text-xs font-semibold ${
+              shareFeedback.kind === 'ok'
+                ? 'border-[var(--shayona-jama-border)] bg-[var(--shayona-jama-bg)] text-[var(--shayona-jama)]'
+                : 'border-[var(--shayona-baki-border)] bg-[var(--shayona-baki-bg)] text-[var(--shayona-baki)]'
+            }`}
+          >
+            {shareFeedback.text}
+          </div>
+        )}
 
         {loadingDetail || !invoiceDetail ? (
           <div className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-8 text-center text-sm text-[var(--shayona-text-secondary)]">
@@ -423,6 +479,19 @@ export function InvoicesPage({ onPrintInvoice }: InvoicesPageProps) {
         </div>
       </Card>
 
+      {shareFeedback && (
+        <div
+          role="status"
+          className={`rounded-xl border px-4 py-2 text-xs font-semibold ${
+            shareFeedback.kind === 'ok'
+              ? 'border-[var(--shayona-jama-border)] bg-[var(--shayona-jama-bg)] text-[var(--shayona-jama)]'
+              : 'border-[var(--shayona-baki-border)] bg-[var(--shayona-baki-bg)] text-[var(--shayona-baki)]'
+          }`}
+        >
+          {shareFeedback.text}
+        </div>
+      )}
+
       {isError ? (
         <div className="rounded-xl border border-[var(--shayona-baki-border)] bg-[var(--shayona-baki-bg)] p-5 text-sm text-[var(--shayona-baki)] flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -517,13 +586,26 @@ export function InvoicesPage({ onPrintInvoice }: InvoicesPageProps) {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => openInvoiceDetail(inv.id)}
-                      className="rounded-lg border border-[var(--shayona-border)] px-2.5 py-1 text-xs font-semibold hover:bg-[var(--shayona-surface)]"
-                    >
-                      {t.common.viewDetail}
-                    </button>
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        disabled={sharingInvoiceId === inv.id}
+                        aria-label={`Send #${inv.invoiceNumber} on WhatsApp`}
+                        title={t.invoices.whatsappShareBtn}
+                        onClick={() => void handleWhatsAppShare(inv.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#16a34a]/40 bg-[#16a34a]/10 px-2.5 py-1 text-xs font-semibold text-[#16a34a] dark:text-[#4ade80] hover:bg-[#16a34a]/20 disabled:opacity-50 cursor-pointer"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        <span>WhatsApp</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openInvoiceDetail(inv.id)}
+                        className="rounded-lg border border-[var(--shayona-border)] px-2.5 py-1 text-xs font-semibold hover:bg-[var(--shayona-surface)] cursor-pointer"
+                      >
+                        {t.common.viewDetail}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
