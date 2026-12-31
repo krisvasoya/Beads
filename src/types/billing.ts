@@ -92,16 +92,117 @@ export interface InvoiceItemInput {
   rate: number; // in paise
 }
 
+export type PartyType = 'CUSTOMER' | 'BUYER';
+
 export interface CreateInvoiceInput {
   id: string | null;
   invoiceNumber: string;
   invoiceDate: string;
+  partyType?: PartyType;
+  partyId?: string | null;
   customerId: string | null;
   walkInCustomerName: string | null;
   walkInCustomerPhone: string | null;
   items: InvoiceItemInput[];
   paidAmount: number; // in paise
   notes: string | null;
+}
+
+export interface InvoiceSummary {
+  id: string;
+  userId: string;
+  invoiceNumber: string;
+  partyType: PartyType;
+  partyId: string;
+  partyName: string;
+  partyPhone: string | null;
+  invoiceDate: string;
+  totalAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InvoiceFilters {
+  partyType?: 'ALL' | PartyType;
+  paymentStatus?: 'ALL' | 'PAID' | 'BAKI';
+  startDate?: string;
+  endDate?: string;
+  searchQuery?: string;
+}
+
+export interface BuyerSummary {
+  id: string;
+  userId: string;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  totalBills: number;
+  totalAmount: number;
+  totalJama: number;
+  totalBaki: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BuyerDetail {
+  buyer: BuyerSummary;
+  invoices: CustomerInvoiceRow[];
+  payments: PaymentRecord[];
+}
+
+export interface BuyerInput {
+  name: string;
+  phone: string | null;
+  address: string | null;
+}
+
+export interface RecordPaymentInput {
+  id?: string | null;
+  invoiceId: string;
+  amount: number; // in paise
+  paymentDate: string;
+  notes: string | null;
+}
+
+export interface ExpenseRecord {
+  id: string;
+  userId: string;
+  expenseDate: string;
+  amount: number; // in paise
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExpenseInput {
+  expenseDate: string;
+  amount: number; // in paise
+}
+
+export interface RecentPaymentRow {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  partyType: PartyType;
+  partyName: string;
+  amount: number;
+  paymentDate: string;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface DashboardSummary {
+  totalBilledPaise: number;
+  totalJamaPaise: number;
+  totalBakiPaise: number;
+  totalExpensesPaise: number;
+  totalInvoicesCount: number;
+  paidTransactionsCount: number;
+  pendingInvoicesCount: number;
+  recentInvoices: InvoiceSummary[];
+  recentPayments: RecentPaymentRow[];
 }
 
 export interface InvoiceItemRecord {

@@ -14,6 +14,8 @@ import {
 } from '@/domain/phone';
 import { getClientEnvironmentStatus } from '@/domain/environment';
 import { buildPrintableInvoiceModel } from '@/domain/invoicePrint';
+import { formatLocalDate, getDateRange, formatMonthKey } from '@/domain/dateUtils';
+import { buyerFormSchema, expenseFormSchema, recordPaymentSchema } from '@/domain/validation';
 import { dbService, resetPreviewStoreForTests } from '@/services/db.service';
 import { translations } from '@/localization/translations';
 
@@ -164,5 +166,168 @@ describe('Phase 2 Repository Invariants (User Isolation, Safe Delete, Print Mode
     expect(printable.wordsGu).toBe('બે હજાર રૂપિયા પૂરા');
     expect('paidAmount' in printable).toBe(false);
     expect('remainingAmount' in printable).toBe(false);
+  });
+});
+
+describe('Phase 3 Domain Utilities, Buyer Isolation, Payments & Expenses', () => {
+  beforeEach(() => {
+    resetPreviewStoreForTests();
+  });
+
+  it('computes local date ranges accurately across TODAY, THIS_WEEK, THIS_MONTH, THIS_YEAR, CUSTOM', () => {
+    const wed = new Date(2026, 11, 30); // Dec 30, 2026 (Wednesday)
+    expect(formatLocalDate(wed)).toBe('2026-12-30');
+    expect(getDateRange('TODAY', undefined, wed)).toEqual({
+      startDate: '2026-12-30',
+      endDate: '2026-12-30',
+    });
+    expect(getDateRange('THIS_WEEK', undefined, wed)).toEqual({
+      startDate: '2026-12-28',
+      endDate: '2027-01-03',
+    });
+    expect(getDateRange('THIS_MONTH', undefined, wed)).toEqual({
+      startDate: '2026-12-01',
+      endDate: '2026-12-31',
+    });
+    expect(getDateRange('THIS_YEAR', undefined, wed)).toEqual({
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+    });
+    // Auto-swaps reversed custom bounds
+    expect(getDateRange('CUSTOM', { from: '2026-12-31', to: '2026-12-01' }, wed)).toEqual({
+      startDate: '2026-12-01',
+      endDate: '2026-12-31',
+    });
+    expect(formatMonthKey('2026-12-30')).toBe('2026-12');
+  });
+
+  it('validates Buyer, Payment, Expense schemas and keeps EN/GU translation parity', () => {
+    expect(buyerFormSchema.safeParse({ name: 'A' }).success).toBe(false);
+    expect(buyerFormSchema.safeParse({ name: 'Patel Bros', phone: '9876543210' }).success).toBe(
+      true,
+    );
+    expect(
+      recordPaymentSchema.safeParse({ amount_rupees: 0, payment_date: '2026-12-31' }).success,
+    ).toBe(false);
+    expect(
+      expenseFormSchema.safeParse({ expense_date: '2026-12-31', amount_rupees: 250.5 }).success,
+    ).toBe(true);
+
+    for (const section of [
+      'nav',
+      'dashboard',
+      'invoices',
+      'payments',
+      'buyers',
+      'expenses',
+      'common',
+    ] as const) {
+      expect(Object.keys(translations.gu[section]).sort()).toEqual(
+        Object.keys(translations.en[section]).sort(),
+      );
+    }
+  });
+
+  it('reconciles partial/multiple payments, idempotency, buyer isolation & expenses', async () => {
+    const cust = await dbService.createCustomer('user-a', {
+      name: 'Customer One',
+      phone: null,
+      address: null,
+    });
+    const buyer = await dbService.createBuyer('user-a', {
+      name: 'Buyer One',
+      phone: '+919898900001',
+      address: 'Surat',
+    });
+
+    const invCust = await dbService.createInvoice('user-a', {
+      id: null,
+      invoiceNumber: 'INV-0001',
+      invoiceDate: '2026-12-10',
+      partyType: 'CUSTOMER',
+      partyId: cust.id,
+      customerId: cust.id,
+      walkInCustomerName: null,
+      walkInCustomerPhone: null,
+      items: [{ itemName: 'Cotton', quantity: 1, rate: 50000 }],
+      paidAmount: 10000,
+      notes: null,
+    });
+
+    const invBuyer = await dbService.createInvoice('user-a', {
+      id: null,
+      invoiceNumber: 'INV-0002',
+      invoiceDate: '2026-12-15',
+      partyType: 'BUYER',
+      partyId: buyer.id,
+      customerId: null,
+      walkInCustomerName: null,
+      walkInCustomerPhone: null,
+      items: [{ itemName: 'Silk Lot', quantity: 2, rate: 40000 }],
+      paidAmount: 0,
+      notes: null,
+    });
+
+    // Strict isolation between customer and buyer ledgers
+    const custDetail = await dbService.getCustomerDetail('user-a', cust.id);
+    const buyerDetail = await dbService.getBuyerDetail('user-a', buyer.id);
+    expect(custDetail.customer.totalAmount).toBe(50000);
+    expect(buyerDetail.buyer.totalAmount).toBe(80000);
+    expect(buyerDetail.invoices).toHaveLength(1);
+    await expect(dbService.deleteBuyer('user-a', buyer.id)).rejects.toThrow('existing invoice');
+
+    // Partial + duplicate idempotent payment + overpayment guard on invCust
+    const stablePayId = 'pay-uuid-123';
+    const p1 = await dbService.recordPayment('user-a', {
+      id: stablePayId,
+      invoiceId: invCust.id,
+      amount: 15000,
+      paymentDate: '2026-12-12',
+      notes: 'UPI',
+    });
+    expect(p1.paidAmount).toBe(25000);
+    expect(p1.remainingAmount).toBe(25000);
+
+    // Retry with same UUID does not duplicate
+    const replay = await dbService.recordPayment('user-a', {
+      id: stablePayId,
+      invoiceId: invCust.id,
+      amount: 15000,
+      paymentDate: '2026-12-12',
+      notes: 'UPI',
+    });
+    expect(replay.payments).toHaveLength(2);
+    expect(replay.paidAmount).toBe(25000);
+
+    // Overpayment rejected
+    await expect(
+      dbService.recordPayment('user-a', {
+        invoiceId: invCust.id,
+        amount: 25001,
+        paymentDate: '2026-12-13',
+        notes: null,
+      }),
+    ).rejects.toThrow('cannot exceed');
+
+    // Full settlement of remaining ₹250
+    const settled = await dbService.recordPayment('user-a', {
+      invoiceId: invCust.id,
+      amount: 25000,
+      paymentDate: '2026-12-14',
+      notes: 'Cash final',
+    });
+    expect(settled.remainingAmount).toBe(0);
+    expect(settled.payments).toHaveLength(3);
+
+    // Expenses + Dashboard summary
+    await dbService.createExpense('user-a', { expenseDate: '2026-12-16', amount: 7500 });
+    const summary = await dbService.getDashboardSummary('user-a', '2026-12-01', '2026-12-31');
+    expect(summary.totalBilledPaise).toBe(130000);
+    expect(summary.totalJamaPaise).toBe(50000);
+    expect(summary.totalBakiPaise).toBe(80000);
+    expect(summary.totalExpensesPaise).toBe(7500);
+    expect(summary.totalInvoicesCount).toBe(2);
+    expect(summary.pendingInvoicesCount).toBe(1);
+    expect(invBuyer.id).toBeTruthy();
   });
 });

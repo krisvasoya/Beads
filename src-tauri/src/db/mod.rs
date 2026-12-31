@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod ledger;
 pub mod migrations;
 
 use rusqlite::Connection;

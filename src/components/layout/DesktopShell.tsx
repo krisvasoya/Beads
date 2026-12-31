@@ -1,7 +1,10 @@
 import { ReactNode } from 'react';
 import {
+  Building2,
   Database,
+  FileText,
   Globe,
+  LayoutDashboard,
   Monitor,
   Moon,
   Package,
@@ -9,6 +12,7 @@ import {
   Settings,
   Sun,
   Users,
+  Wallet,
 } from 'lucide-react';
 import logoHorizontal from '@/assets/logo-horizontal.png';
 import { useLanguage } from '@/localization';
@@ -28,13 +32,17 @@ export function DesktopShell({ profile, children }: DesktopShellProps) {
   const setActiveRoute = useWorkspaceStore((s) => s.setActiveRoute);
 
   const navItems: { id: ActiveRoute; label: string; icon: typeof ReceiptText }[] = [
+    { id: 'dashboard', label: t.nav.dashboard, icon: LayoutDashboard },
     { id: 'billing', label: t.nav.counterBilling, icon: ReceiptText },
+    { id: 'invoices', label: t.nav.invoices, icon: FileText },
     { id: 'customers', label: t.nav.customers, icon: Users },
+    { id: 'buyers', label: t.nav.buyers, icon: Building2 },
     { id: 'products', label: t.nav.products, icon: Package },
+    { id: 'expenses', label: t.nav.expenses, icon: Wallet },
     { id: 'settings', label: t.nav.shopSettings, icon: Settings },
   ];
 
-  const activeTitle = navItems.find((n) => n.id === activeRoute)?.label ?? t.nav.counterBilling;
+  const activeTitle = navItems.find((n) => n.id === activeRoute)?.label ?? t.nav.dashboard;
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[var(--shayona-bg)] text-[var(--shayona-text)]">
@@ -78,7 +86,7 @@ export function DesktopShell({ profile, children }: DesktopShellProps) {
         </nav>
 
         <div className="border-t border-[var(--shayona-border)] px-4 py-3 text-[11px] text-[var(--shayona-text-muted)]">
-          Shayona Desktop · Phase 2
+          Shayona Desktop · Phase 3
         </div>
       </aside>
 

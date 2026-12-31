@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
@@ -7,12 +7,14 @@ import {
   Edit3,
   Plus,
   ReceiptText,
+  RotateCcw,
   Search,
   Trash2,
   Users,
   X,
 } from 'lucide-react';
 import { formatCurrency } from '@/domain/currency';
+import { formatMonthKey, formatMonthLabel } from '@/domain/dateUtils';
 import { extract10DigitPhone, formatPhoneDisplay, normalizePhoneE164 } from '@/domain/phone';
 import { customerFormSchema, CustomerFormValues } from '@/domain/validation';
 import {
@@ -34,8 +36,11 @@ export function CustomersPage() {
   const openCustomerDetail = useWorkspaceStore((s) => s.openCustomerDetail);
   const closeCustomerDetail = useWorkspaceStore((s) => s.closeCustomerDetail);
   const startBillingForCustomer = useWorkspaceStore((s) => s.startBillingForCustomer);
+  const openInvoiceDetail = useWorkspaceStore((s) => s.openInvoiceDetail);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [modalMode, setModalMode] = useState<'add' | 'edit' | null>(null);
   const [editingCustomer, setEditingCustomer] = useState<CustomerSummary | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CustomerSummary | null>(null);
@@ -104,6 +109,39 @@ export function CustomersPage() {
       setActionError(err instanceof Error ? err.message : 'Failed to save customer.');
     }
   };
+
+  const filteredInvoices = useMemo(() => {
+    if (!customerDetail) return [];
+    return customerDetail.invoices.filter(
+      (inv) =>
+        (!fromDate || inv.invoiceDate >= fromDate) && (!toDate || inv.invoiceDate <= toDate),
+    );
+  }, [customerDetail, fromDate, toDate]);
+
+  const filteredPayments = useMemo(() => {
+    if (!customerDetail) return [];
+    return customerDetail.payments.filter(
+      (pay) =>
+        (!fromDate || pay.paymentDate >= fromDate) && (!toDate || pay.paymentDate <= toDate),
+    );
+  }, [customerDetail, fromDate, toDate]);
+
+  const monthlyBreakdown = useMemo(() => {
+    const map = new Map<
+      string,
+      { monthKey: string; bills: number; billed: number; jama: number; baki: number }
+    >();
+    for (const inv of filteredInvoices) {
+      const key = formatMonthKey(inv.invoiceDate);
+      const curr = map.get(key) ?? { monthKey: key, bills: 0, billed: 0, jama: 0, baki: 0 };
+      curr.bills += 1;
+      curr.billed += inv.totalAmount;
+      curr.jama += inv.paidAmount;
+      curr.baki += inv.remainingAmount;
+      map.set(key, curr);
+    }
+    return Array.from(map.values()).sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+  }, [filteredInvoices]);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -184,14 +222,48 @@ export function CustomersPage() {
         ) : (
           <>
             <section className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-5">
-              <h1 className="text-xl font-bold">{customerDetail.customer.name}</h1>
-              <div className="mt-1 flex flex-wrap gap-4 text-sm text-[var(--shayona-text-secondary)]">
-                <span>
-                  {customerDetail.customer.phone
-                    ? formatPhoneDisplay(customerDetail.customer.phone)
-                    : 'No mobile'}
-                </span>
-                {customerDetail.customer.address && <span>{customerDetail.customer.address}</span>}
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h1 className="text-xl font-bold">{customerDetail.customer.name}</h1>
+                  <div className="mt-1 flex flex-wrap gap-4 text-sm text-[var(--shayona-text-secondary)]">
+                    <span>
+                      {customerDetail.customer.phone
+                        ? formatPhoneDisplay(customerDetail.customer.phone)
+                        : 'No mobile'}
+                    </span>
+                    {customerDetail.customer.address && <span>{customerDetail.customer.address}</span>}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs">
+                  <input
+                    type="date"
+                    aria-label={t.customers.fromDate}
+                    value={fromDate}
+                    onChange={(e) => setFromDate(e.target.value)}
+                    className="rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-1.5"
+                  />
+                  <input
+                    type="date"
+                    aria-label={t.customers.toDate}
+                    value={toDate}
+                    onChange={(e) => setToDate(e.target.value)}
+                    className="rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-1.5"
+                  />
+                  {(fromDate || toDate) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFromDate('');
+                        setToDate('');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--shayona-border)] px-2.5 py-1.5 hover:bg-[var(--shayona-surface-subtle)]"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      {t.customers.clearDates}
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -224,12 +296,49 @@ export function CustomersPage() {
               </div>
             </section>
 
+            {/* Monthly Summary */}
+            {monthlyBreakdown.length > 0 && (
+              <section className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-5">
+                <h2 className="text-sm font-bold mb-3">{t.customers.monthlySummary}</h2>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-[var(--shayona-border)] uppercase text-[var(--shayona-text-secondary)]">
+                        <th className="py-2 pr-4">{t.common.month}</th>
+                        <th className="py-2 pr-4 text-right">{t.common.count}</th>
+                        <th className="py-2 pr-4 text-right">{t.customers.totalBilled}</th>
+                        <th className="py-2 pr-4 text-right">{t.customers.totalJama}</th>
+                        <th className="py-2 text-right">{t.customers.totalBaki}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--shayona-border)]">
+                      {monthlyBreakdown.map((m) => (
+                        <tr key={m.monthKey}>
+                          <td className="py-2 pr-4 font-semibold">{formatMonthLabel(m.monthKey)}</td>
+                          <td className="py-2 pr-4 text-right tabular-nums">{m.bills}</td>
+                          <td className="py-2 pr-4 text-right font-semibold tabular-nums">
+                            {formatCurrency(m.billed)}
+                          </td>
+                          <td className="py-2 pr-4 text-right text-[var(--shayona-jama)] tabular-nums">
+                            {formatCurrency(m.jama)}
+                          </td>
+                          <td className="py-2 text-right font-semibold text-[var(--shayona-baki)] tabular-nums">
+                            {formatCurrency(m.baki)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
             {/* Invoice History */}
             <section className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-5">
               <h2 className="text-sm font-bold mb-3">
-                {t.customers.invoiceHistory} ({customerDetail.invoices.length})
+                {t.customers.invoiceHistory} ({filteredInvoices.length})
               </h2>
-              {customerDetail.invoices.length === 0 ? (
+              {filteredInvoices.length === 0 ? (
                 <p className="text-sm text-[var(--shayona-text-secondary)]">
                   {t.customers.noInvoices}
                 </p>
@@ -246,9 +355,15 @@ export function CustomersPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--shayona-border)]">
-                      {customerDetail.invoices.map((inv) => (
-                        <tr key={inv.id}>
-                          <td className="py-2.5 pr-4 font-semibold">{inv.invoiceNumber}</td>
+                      {filteredInvoices.map((inv) => (
+                        <tr
+                          key={inv.id}
+                          onClick={() => openInvoiceDetail(inv.id)}
+                          className="cursor-pointer hover:bg-[var(--shayona-surface-subtle)]"
+                        >
+                          <td className="py-2.5 pr-4 font-semibold text-[var(--shayona-accent)] hover:underline">
+                            {inv.invoiceNumber}
+                          </td>
                           <td className="py-2.5 pr-4 text-[var(--shayona-text-secondary)]">
                             {inv.invoiceDate}
                           </td>
@@ -278,9 +393,9 @@ export function CustomersPage() {
             {/* Payment History */}
             <section className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-5">
               <h2 className="text-sm font-bold mb-3">
-                {t.customers.paymentHistory} ({customerDetail.payments.length})
+                {t.customers.paymentHistory} ({filteredPayments.length})
               </h2>
-              {customerDetail.payments.length === 0 ? (
+              {filteredPayments.length === 0 ? (
                 <p className="text-sm text-[var(--shayona-text-secondary)]">
                   {t.customers.noPayments}
                 </p>
@@ -296,7 +411,7 @@ export function CustomersPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--shayona-border)]">
-                      {customerDetail.payments.map((pay) => (
+                      {filteredPayments.map((pay) => (
                         <tr key={pay.id}>
                           <td className="py-2.5 pr-4">{pay.paymentDate}</td>
                           <td className="py-2.5 pr-4 font-semibold">#{pay.invoiceNumber}</td>

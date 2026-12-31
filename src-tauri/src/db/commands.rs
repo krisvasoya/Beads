@@ -127,6 +127,10 @@ pub struct CreateInvoiceInput {
     pub id: Option<String>,
     pub invoice_number: String,
     pub invoice_date: String,
+    #[serde(default)]
+    pub party_type: Option<String>,
+    #[serde(default)]
+    pub party_id: Option<String>,
     pub customer_id: Option<String>,
     pub walk_in_customer_name: Option<String>,
     pub walk_in_customer_phone: Option<String>,
@@ -199,7 +203,7 @@ pub fn compute_line_amount_paise(quantity: f64, rate_paise: i64) -> Result<i64, 
     i64::try_from(rounded).map_err(|_| "Line item amount exceeds 64-bit range.".to_string())
 }
 
-fn clean_optional(val: Option<String>) -> Option<String> {
+pub(crate) fn clean_optional(val: Option<String>) -> Option<String> {
     val.and_then(|s| {
         let trimmed = s.trim().to_string();
         if trimmed.is_empty() {
@@ -210,7 +214,7 @@ fn clean_optional(val: Option<String>) -> Option<String> {
     })
 }
 
-fn validate_user_id(user_id: &str) -> Result<String, String> {
+pub(crate) fn validate_user_id(user_id: &str) -> Result<String, String> {
     let trimmed = user_id.trim();
     if trimmed.is_empty() {
         return Err("Active user ID is required.".to_string());
@@ -1038,9 +1042,30 @@ pub fn create_invoice(
         .transaction()
         .map_err(|e| format!("Failed to begin invoice transaction: {e}"))?;
 
-    // Resolve or create walk-in customer inside the same transaction
+    // Resolve party (CUSTOMER or BUYER) inside the same transaction
+    let requested_party_type = clean_optional(input.party_type)
+        .unwrap_or_else(|| "CUSTOMER".to_string())
+        .to_uppercase();
+    if requested_party_type != "CUSTOMER" && requested_party_type != "BUYER" {
+        return Err("Invalid party type. Expected CUSTOMER or BUYER.".to_string());
+    }
+
     let mut created_walk_in: Option<(String, String, Option<String>)> = None;
-    let resolved_customer_id = if let Some(cid) = clean_optional(input.customer_id) {
+    let resolved_party_id = if requested_party_type == "BUYER" {
+        let bid = clean_optional(input.party_id)
+            .ok_or_else(|| "Please select a buyer for a buyer invoice.".to_string())?;
+        let found: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM buyers WHERE id = ?1 AND user_id = ?2 AND deleted_locally = 0",
+                params![bid, uid],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("Failed to validate buyer: {e}"))?;
+        if found == 0 {
+            return Err("Selected buyer does not belong to the active account.".to_string());
+        }
+        bid
+    } else if let Some(cid) = clean_optional(input.party_id).or_else(|| clean_optional(input.customer_id)) {
         let found: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM customers WHERE id = ?1 AND user_id = ?2 AND deleted_locally = 0",
@@ -1106,12 +1131,13 @@ pub fn create_invoice(
            id, user_id, invoice_number, party_type, party_id, invoice_date,
            total_amount, paid_amount, remaining_amount, notes, pdf_path,
            created_at, updated_at, sync_status, deleted_locally
-         ) VALUES (?1, ?2, ?3, 'CUSTOMER', ?4, ?5, ?6, ?7, ?8, ?9, NULL, ?10, ?11, 'PENDING_CREATE', 0)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, 'PENDING_CREATE', 0)",
         params![
             invoice_id,
             uid,
             invoice_number,
-            resolved_customer_id,
+            requested_party_type,
+            resolved_party_id,
             invoice_date,
             total_amount,
             input.paid_amount,
@@ -1152,8 +1178,8 @@ pub fn create_invoice(
 
     let inv_payload = serde_json::json!({
         "invoice_number": invoice_number,
-        "party_type": "CUSTOMER",
-        "party_id": resolved_customer_id,
+        "party_type": requested_party_type,
+        "party_id": resolved_party_id,
         "invoice_date": invoice_date,
         "total_amount": total_amount,
         "paid_amount": input.paid_amount,
@@ -1480,6 +1506,8 @@ mod tests {
                 id: None,
                 invoice_number: "INV-0001".to_string(),
                 invoice_date: "2026-12-31".to_string(),
+                party_type: None,
+                party_id: None,
                 customer_id: Some(created.id.clone()),
                 walk_in_customer_name: None,
                 walk_in_customer_phone: None,
@@ -1574,6 +1602,8 @@ mod tests {
                 id: Some(fixed_id.clone()),
                 invoice_number: "INV-0001".to_string(),
                 invoice_date: "2026-12-31".to_string(),
+                party_type: None,
+                party_id: None,
                 customer_id: None,
                 walk_in_customer_name: Some("Cash Walk-In".to_string()),
                 walk_in_customer_phone: None,
@@ -1610,6 +1640,8 @@ mod tests {
                 id: Some(fixed_id),
                 invoice_number: "INV-0001".to_string(),
                 invoice_date: "2026-12-31".to_string(),
+                party_type: None,
+                party_id: None,
                 customer_id: None,
                 walk_in_customer_name: Some("Cash Walk-In".to_string()),
                 walk_in_customer_phone: None,
@@ -1633,6 +1665,8 @@ mod tests {
                 id: None,
                 invoice_number: "INV-0001".to_string(),
                 invoice_date: "2026-12-31".to_string(),
+                party_type: None,
+                party_id: None,
                 customer_id: Some(detail.party_id.clone()),
                 walk_in_customer_name: None,
                 walk_in_customer_phone: None,
@@ -1664,6 +1698,8 @@ mod tests {
                 id: None,
                 invoice_number: "INV-0001".to_string(),
                 invoice_date: "2026-12-31".to_string(),
+                party_type: None,
+                party_id: None,
                 customer_id: None,
                 walk_in_customer_name: Some("First Customer".to_string()),
                 walk_in_customer_phone: None,
@@ -1687,6 +1723,8 @@ mod tests {
                 id: None,
                 invoice_number: "INV-0001".to_string(),
                 invoice_date: "2026-12-31".to_string(),
+                party_type: None,
+                party_id: None,
                 customer_id: None,
                 walk_in_customer_name: Some("Rolled Back Walk-In".to_string()),
                 walk_in_customer_phone: None,
@@ -1742,6 +1780,8 @@ mod tests {
                 id: None,
                 invoice_number: "INV-0001".to_string(),
                 invoice_date: "2026-12-31".to_string(),
+                party_type: None,
+                party_id: None,
                 customer_id: Some(cust_a.id.clone()),
                 walk_in_customer_name: None,
                 walk_in_customer_phone: None,
@@ -1771,6 +1811,8 @@ mod tests {
                 id: None,
                 invoice_number: "INV-0001".to_string(),
                 invoice_date: "2026-12-31".to_string(),
+                party_type: None,
+                party_id: None,
                 customer_id: Some(cust_a.id),
                 walk_in_customer_name: None,
                 walk_in_customer_phone: None,

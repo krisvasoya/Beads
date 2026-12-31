@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Building2,
   Check,
   PackagePlus,
   Plus,
@@ -19,6 +20,7 @@ import {
 import { formatPhoneDisplay } from '@/domain/phone';
 import { counterBillingSchema } from '@/domain/validation';
 import {
+  useBuyers,
   useCreateInvoice,
   useCustomers,
   useNextInvoiceNumber,
@@ -59,13 +61,15 @@ interface CounterBillingPageProps {
 export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPageProps) {
   const { t } = useLanguage();
   const activeUserId = useWorkspaceStore((s) => s.activeUserId);
-  const preselectedCustomerId = useWorkspaceStore((s) => s.preselectedBillingCustomerId);
+  const preselectedPartyType = useWorkspaceStore((s) => s.preselectedBillingPartyType);
+  const preselectedPartyId = useWorkspaceStore((s) => s.preselectedBillingPartyId);
   const clearPreselectedBillingCustomer = useWorkspaceStore(
     (s) => s.clearPreselectedBillingCustomer,
   );
 
   const { data: nextInvoiceNumber } = useNextInvoiceNumber(activeUserId);
   const { data: customers = [], isLoading: loadingCustomers } = useCustomers(activeUserId);
+  const { data: buyers = [], isLoading: loadingBuyers } = useBuyers(activeUserId);
   const { data: products = [] } = useProducts(activeUserId);
   const createInvoiceMutation = useCreateInvoice(activeUserId);
 
@@ -74,13 +78,18 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
 
   const [invoiceNumberOverride, setInvoiceNumberOverride] = useState<string | null>(null);
   const [invoiceDate, setInvoiceDate] = useState(getTodayLocalDate);
-  const [customerMode, setCustomerMode] = useState<'existing' | 'walkin'>(() =>
-    preselectedCustomerId ? 'existing' : 'walkin',
+  const [partyMode, setPartyMode] = useState<'walkin' | 'customer' | 'buyer'>(() => {
+    if (!preselectedPartyId) return 'walkin';
+    return preselectedPartyType === 'BUYER' ? 'buyer' : 'customer';
+  });
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>(() =>
+    preselectedPartyId && preselectedPartyType === 'CUSTOMER' ? preselectedPartyId : '',
   );
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string>(
-    () => preselectedCustomerId ?? '',
+  const [selectedBuyerId, setSelectedBuyerId] = useState<string>(() =>
+    preselectedPartyId && preselectedPartyType === 'BUYER' ? preselectedPartyId : '',
   );
   const [customerSearch, setCustomerSearch] = useState('');
+  const [buyerSearch, setBuyerSearch] = useState('');
   const [walkInName, setWalkInName] = useState('');
   const [walkInPhone, setWalkInPhone] = useState('');
   const [productSearch, setProductSearch] = useState('');
@@ -95,10 +104,10 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
   const invoiceNumber = invoiceNumberOverride ?? nextInvoiceNumber ?? '';
 
   useEffect(() => {
-    if (preselectedCustomerId) {
+    if (preselectedPartyId) {
       clearPreselectedBillingCustomer();
     }
-  }, [preselectedCustomerId, clearPreselectedBillingCustomer]);
+  }, [preselectedPartyId, clearPreselectedBillingCustomer]);
 
   const filteredCustomers = useMemo(() => {
     const q = customerSearch.trim().toLowerCase();
@@ -110,6 +119,17 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
       )
       .slice(0, 8);
   }, [customers, customerSearch]);
+
+  const filteredBuyers = useMemo(() => {
+    const q = buyerSearch.trim().toLowerCase();
+    if (!q) return buyers.slice(0, 8);
+    return buyers
+      .filter(
+        (b) =>
+          b.name.toLowerCase().includes(q) || (b.phone ?? '').toLowerCase().includes(q),
+      )
+      .slice(0, 8);
+  }, [buyers, buyerSearch]);
 
   const filteredProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
@@ -154,9 +174,11 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
     draftIdRef.current = makeUuid();
     setInvoiceNumberOverride(null);
     setInvoiceDate(getTodayLocalDate());
-    setCustomerMode('walkin');
+    setPartyMode('walkin');
     setSelectedCustomerId('');
+    setSelectedBuyerId('');
     setCustomerSearch('');
+    setBuyerSearch('');
     setWalkInName('');
     setWalkInPhone('');
     setProductSearch('');
@@ -231,14 +253,23 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
       }));
 
     const parsedPaid = paidAmountInput.trim() === '' ? 0 : parseFloat(paidAmountInput);
+    const activePartyType = partyMode === 'buyer' ? 'BUYER' : 'CUSTOMER';
+    const activePartyId =
+      partyMode === 'buyer'
+        ? selectedBuyerId
+        : partyMode === 'customer'
+          ? selectedCustomerId
+          : undefined;
 
     const validation = counterBillingSchema.safeParse({
       invoice_number: invoiceNumber.trim(),
       invoice_date: invoiceDate.trim(),
-      customer_id: customerMode === 'existing' ? selectedCustomerId : undefined,
-      walk_in_customer_name: customerMode === 'walkin' ? walkInName.trim() : undefined,
+      party_type: activePartyType,
+      party_id: activePartyId || undefined,
+      customer_id: partyMode === 'customer' ? selectedCustomerId : undefined,
+      walk_in_customer_name: partyMode === 'walkin' ? walkInName.trim() : undefined,
       walk_in_customer_phone:
-        customerMode === 'walkin' && walkInPhone.trim() ? walkInPhone.trim() : undefined,
+        partyMode === 'walkin' && walkInPhone.trim() ? walkInPhone.trim() : undefined,
       items: parsedItems,
       paid_amount_rupees: Number.isFinite(parsedPaid) ? parsedPaid : -1,
       notes: notes.trim() || undefined,
@@ -264,10 +295,12 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
         id: draftIdRef.current,
         invoiceNumber: validation.data.invoice_number,
         invoiceDate: validation.data.invoice_date,
-        customerId: customerMode === 'existing' ? selectedCustomerId : null,
-        walkInCustomerName: customerMode === 'walkin' ? walkInName.trim() : null,
+        partyType: activePartyType,
+        partyId: activePartyId || null,
+        customerId: partyMode === 'customer' ? selectedCustomerId : null,
+        walkInCustomerName: partyMode === 'walkin' ? walkInName.trim() : null,
         walkInCustomerPhone:
-          customerMode === 'walkin' && walkInPhone.trim() ? walkInPhone.trim() : null,
+          partyMode === 'walkin' && walkInPhone.trim() ? walkInPhone.trim() : null,
         items: validation.data.items.map((it) => ({
           itemName: it.item_name,
           quantity: it.quantity,
@@ -283,13 +316,14 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
     }
   }, [
     createInvoiceMutation,
-    customerMode,
     invoiceDate,
     invoiceNumber,
     items,
     notes,
     paidAmountInput,
+    partyMode,
     savedInvoice,
+    selectedBuyerId,
     selectedCustomerId,
     t.billing.paidExceedsTotal,
     t.billing.validationError,
@@ -327,6 +361,7 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
   }, [handleSaveInvoice, onPrintInvoice, resetForm, savedInvoice]);
 
   const selectedCustomerObj = customers.find((c) => c.id === selectedCustomerId) ?? null;
+  const selectedBuyerObj = buyers.find((b) => b.id === selectedBuyerId) ?? null;
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -418,16 +453,16 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
           </div>
         </section>
 
-        {/* Customer Selection */}
+        {/* Party Selection */}
         <section className="lg:col-span-8 rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <span className="text-sm font-bold">{t.billing.customerSection}</span>
             <div className="inline-flex rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] p-0.5 text-xs">
               <button
                 type="button"
-                onClick={() => setCustomerMode('walkin')}
+                onClick={() => setPartyMode('walkin')}
                 className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-semibold ${
-                  customerMode === 'walkin'
+                  partyMode === 'walkin'
                     ? 'bg-[var(--shayona-surface)] shadow-xs'
                     : 'text-[var(--shayona-text-secondary)]'
                 }`}
@@ -437,9 +472,9 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
               </button>
               <button
                 type="button"
-                onClick={() => setCustomerMode('existing')}
+                onClick={() => setPartyMode('customer')}
                 className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-semibold ${
-                  customerMode === 'existing'
+                  partyMode === 'customer'
                     ? 'bg-[var(--shayona-surface)] shadow-xs'
                     : 'text-[var(--shayona-text-secondary)]'
                 }`}
@@ -447,10 +482,22 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
                 <UserCheck className="h-3.5 w-3.5" />
                 {t.billing.existingCustomer}
               </button>
+              <button
+                type="button"
+                onClick={() => setPartyMode('buyer')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-semibold ${
+                  partyMode === 'buyer'
+                    ? 'bg-[var(--shayona-surface)] shadow-xs'
+                    : 'text-[var(--shayona-text-secondary)]'
+                }`}
+              >
+                <Building2 className="h-3.5 w-3.5" />
+                {t.billing.existingBuyer}
+              </button>
             </div>
           </div>
 
-          {customerMode === 'walkin' ? (
+          {partyMode === 'walkin' ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label
@@ -487,7 +534,7 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
                 />
               </div>
             </div>
-          ) : (
+          ) : partyMode === 'customer' ? (
             <div className="space-y-3">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--shayona-text-muted)]" />
@@ -546,6 +593,72 @@ export function CounterBillingPage({ onPrintInvoice, profile }: CounterBillingPa
                         </div>
                         <span className="ml-2 shrink-0 font-semibold tabular-nums">
                           {formatCurrency(cust.totalBaki)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--shayona-text-muted)]" />
+                <input
+                  data-shortcut-ignore="true"
+                  type="text"
+                  value={buyerSearch}
+                  onChange={(e) => setBuyerSearch(e.target.value)}
+                  placeholder={t.billing.selectBuyerPlaceholder}
+                  className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--shayona-accent)]"
+                />
+              </div>
+
+              {selectedBuyerObj && (
+                <div className="flex items-center justify-between rounded-lg border border-[var(--shayona-accent)] bg-[var(--shayona-accent-soft)] px-3 py-2 text-xs">
+                  <div>
+                    <span className="font-bold">{selectedBuyerObj.name}</span>
+                    {selectedBuyerObj.phone && (
+                      <span className="ml-2 text-[var(--shayona-text-secondary)]">
+                        {formatPhoneDisplay(selectedBuyerObj.phone)}
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-semibold text-[var(--shayona-baki)]">
+                    Baki: {formatCurrency(selectedBuyerObj.totalBaki)}
+                  </span>
+                </div>
+              )}
+
+              {loadingBuyers ? (
+                <p className="text-xs text-[var(--shayona-text-secondary)]">{t.common.loading}</p>
+              ) : filteredBuyers.length === 0 ? (
+                <p className="text-xs text-[var(--shayona-text-secondary)]">
+                  {t.billing.noBuyersMatch}
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto">
+                  {filteredBuyers.map((buyer) => {
+                    const active = buyer.id === selectedBuyerId;
+                    return (
+                      <button
+                        key={buyer.id}
+                        type="button"
+                        onClick={() => setSelectedBuyerId(buyer.id)}
+                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                          active
+                            ? 'border-[var(--shayona-accent)] bg-[var(--shayona-accent-soft)]'
+                            : 'border-[var(--shayona-border)] hover:bg-[var(--shayona-surface-subtle)]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold">{buyer.name}</div>
+                          <div className="text-[11px] text-[var(--shayona-text-secondary)]">
+                            {buyer.phone ? formatPhoneDisplay(buyer.phone) : '—'}
+                          </div>
+                        </div>
+                        <span className="ml-2 shrink-0 font-semibold tabular-nums">
+                          {formatCurrency(buyer.totalBaki)}
                         </span>
                       </button>
                     );

@@ -63,6 +63,18 @@ pub fn run() {
             db::commands::db_get_invoice_detail,
             db::commands::db_get_preference,
             db::commands::db_set_preference,
+            db::ledger::db_list_invoices,
+            db::ledger::db_list_buyers,
+            db::ledger::db_get_buyer_detail,
+            db::ledger::db_create_buyer,
+            db::ledger::db_update_buyer,
+            db::ledger::db_delete_buyer,
+            db::ledger::db_record_payment,
+            db::ledger::db_list_expenses,
+            db::ledger::db_create_expense,
+            db::ledger::db_update_expense,
+            db::ledger::db_delete_expense,
+            db::ledger::db_get_dashboard_summary,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Shayona Desktop");

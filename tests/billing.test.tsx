@@ -13,7 +13,10 @@ describe('Phase 2 Counter Billing UI & A4 Print Isolation', () => {
       activeUserId: DEFAULT_LOCAL_USER_ID,
       activeRoute: 'billing',
       selectedCustomerId: null,
-      preselectedBillingCustomerId: null,
+      selectedBuyerId: null,
+      selectedInvoiceId: null,
+      preselectedBillingPartyType: 'CUSTOMER',
+      preselectedBillingPartyId: null,
     });
     useLanguageStore.setState({ language: 'en' });
     useThemeStore.setState({ themeMode: 'light', resolvedTheme: 'light' });

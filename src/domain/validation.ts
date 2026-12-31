@@ -67,6 +67,8 @@ export const counterBillingSchema = z
       .string()
       .trim()
       .regex(/^\d{4}-\d{2}-\d{2}$/, 'Invoice date must be YYYY-MM-DD.'),
+    party_type: z.enum(['CUSTOMER', 'BUYER']).optional(),
+    party_id: z.string().trim().optional(),
     customer_id: z.string().trim().optional(),
     walk_in_customer_name: z.string().trim().max(100).optional(),
     walk_in_customer_phone: z
@@ -83,14 +85,69 @@ export const counterBillingSchema = z
     notes: z.string().trim().max(500, 'Notes cannot exceed 500 characters.').optional(),
   })
   .refine(
-    (data) => Boolean(data.customer_id?.trim()) || Boolean(data.walk_in_customer_name?.trim()),
+    (data) => {
+      if (data.party_type === 'BUYER') {
+        return Boolean(data.party_id?.trim());
+      }
+      return (
+        Boolean(data.party_id?.trim()) ||
+        Boolean(data.customer_id?.trim()) ||
+        Boolean(data.walk_in_customer_name?.trim())
+      );
+    },
     {
-      message: 'Please select a customer or enter a walk-in customer name.',
+      message: 'Please select a party or enter a walk-in customer name.',
       path: ['walk_in_customer_name'],
     },
   );
 
 export type CounterBillingFormValues = z.infer<typeof counterBillingSchema>;
+
+export const buyerFormSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Buyer name is required.')
+    .min(2, 'Buyer name must be at least 2 characters.')
+    .max(100, 'Buyer name cannot exceed 100 characters.'),
+  phone: z
+    .string()
+    .trim()
+    .optional()
+    .refine((val) => !val || isValidIndianMobile(val), {
+      message: 'Please enter a valid 10-digit Indian mobile number.',
+    }),
+  address: z.string().trim().max(250, 'Address cannot exceed 250 characters.').optional(),
+});
+
+export type BuyerFormValues = z.infer<typeof buyerFormSchema>;
+
+export const recordPaymentSchema = z.object({
+  amount_rupees: z
+    .number({ invalid_type_error: 'Payment amount must be a valid number.' })
+    .positive('Payment amount must be greater than 0.')
+    .max(100000000, 'Payment amount is too large.'),
+  payment_date: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Payment date must be YYYY-MM-DD.'),
+  notes: z.string().trim().max(250, 'Notes cannot exceed 250 characters.').optional(),
+});
+
+export type RecordPaymentFormValues = z.infer<typeof recordPaymentSchema>;
+
+export const expenseFormSchema = z.object({
+  expense_date: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expense date must be YYYY-MM-DD.'),
+  amount_rupees: z
+    .number({ invalid_type_error: 'Expense amount must be a valid number.' })
+    .positive('Expense amount must be greater than 0.')
+    .max(100000000, 'Expense amount is too large.'),
+});
+
+export type ExpenseFormValues = z.infer<typeof expenseFormSchema>;
 
 export const shopProfileSchema = z.object({
   shop_name: z

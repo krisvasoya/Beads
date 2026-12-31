@@ -11,7 +11,10 @@ describe('Phase 2 Customers & Products Desktop Workflows', () => {
       activeUserId: DEFAULT_LOCAL_USER_ID,
       activeRoute: 'customers',
       selectedCustomerId: null,
-      preselectedBillingCustomerId: null,
+      selectedBuyerId: null,
+      selectedInvoiceId: null,
+      preselectedBillingPartyType: 'CUSTOMER',
+      preselectedBillingPartyId: null,
     });
   });
 

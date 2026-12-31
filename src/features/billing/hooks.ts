@@ -1,9 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { dbService } from '@/services/db.service';
 import {
+  BuyerInput,
   CreateInvoiceInput,
   CustomerInput,
+  ExpenseInput,
+  InvoiceFilters,
   ProductInput,
+  RecordPaymentInput,
   UpdateShopProfileInput,
 } from '@/types/billing';
 
@@ -129,8 +133,139 @@ export function useCreateInvoice(userId: string) {
     mutationFn: (input: CreateInvoiceInput) => dbService.createInvoice(userId, input),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['next-invoice-number', userId] });
+      void qc.invalidateQueries({ queryKey: ['invoices', userId] });
       void qc.invalidateQueries({ queryKey: ['customers', userId] });
       void qc.invalidateQueries({ queryKey: ['customer-detail', userId] });
+      void qc.invalidateQueries({ queryKey: ['buyers', userId] });
+      void qc.invalidateQueries({ queryKey: ['buyer-detail', userId] });
+      void qc.invalidateQueries({ queryKey: ['dashboard', userId] });
     },
+  });
+}
+
+export function useInvoices(userId: string, filters?: InvoiceFilters) {
+  return useQuery({
+    queryKey: ['invoices', userId, filters ?? {}],
+    queryFn: () => dbService.listInvoices(userId, filters),
+  });
+}
+
+export function useInvoiceDetail(userId: string, invoiceId: string | null) {
+  return useQuery({
+    queryKey: ['invoice-detail', userId, invoiceId],
+    queryFn: () => dbService.getInvoiceDetail(userId, invoiceId!),
+    enabled: Boolean(invoiceId),
+  });
+}
+
+export function useRecordPayment(userId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: RecordPaymentInput) => dbService.recordPayment(userId, input),
+    onSuccess: (_data, vars) => {
+      void qc.invalidateQueries({ queryKey: ['invoice-detail', userId, vars.invoiceId] });
+      void qc.invalidateQueries({ queryKey: ['invoices', userId] });
+      void qc.invalidateQueries({ queryKey: ['customers', userId] });
+      void qc.invalidateQueries({ queryKey: ['customer-detail', userId] });
+      void qc.invalidateQueries({ queryKey: ['buyers', userId] });
+      void qc.invalidateQueries({ queryKey: ['buyer-detail', userId] });
+      void qc.invalidateQueries({ queryKey: ['dashboard', userId] });
+    },
+  });
+}
+
+export function useBuyers(userId: string, searchQuery?: string) {
+  return useQuery({
+    queryKey: ['buyers', userId, searchQuery ?? ''],
+    queryFn: () => dbService.listBuyers(userId, searchQuery),
+  });
+}
+
+export function useBuyerDetail(userId: string, buyerId: string | null) {
+  return useQuery({
+    queryKey: ['buyer-detail', userId, buyerId],
+    queryFn: () => dbService.getBuyerDetail(userId, buyerId!),
+    enabled: Boolean(buyerId),
+  });
+}
+
+export function useCreateBuyer(userId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: BuyerInput) => dbService.createBuyer(userId, input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['buyers', userId] });
+    },
+  });
+}
+
+export function useUpdateBuyer(userId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ buyerId, input }: { buyerId: string; input: BuyerInput }) =>
+      dbService.updateBuyer(userId, buyerId, input),
+    onSuccess: (_data, vars) => {
+      void qc.invalidateQueries({ queryKey: ['buyers', userId] });
+      void qc.invalidateQueries({ queryKey: ['buyer-detail', userId, vars.buyerId] });
+      void qc.invalidateQueries({ queryKey: ['invoices', userId] });
+    },
+  });
+}
+
+export function useDeleteBuyer(userId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (buyerId: string) => dbService.deleteBuyer(userId, buyerId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['buyers', userId] });
+    },
+  });
+}
+
+export function useExpenses(userId: string, startDate?: string, endDate?: string) {
+  return useQuery({
+    queryKey: ['expenses', userId, startDate ?? '', endDate ?? ''],
+    queryFn: () => dbService.listExpenses(userId, startDate, endDate),
+  });
+}
+
+export function useCreateExpense(userId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ExpenseInput) => dbService.createExpense(userId, input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['expenses', userId] });
+      void qc.invalidateQueries({ queryKey: ['dashboard', userId] });
+    },
+  });
+}
+
+export function useUpdateExpense(userId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ expenseId, input }: { expenseId: string; input: ExpenseInput }) =>
+      dbService.updateExpense(userId, expenseId, input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['expenses', userId] });
+      void qc.invalidateQueries({ queryKey: ['dashboard', userId] });
+    },
+  });
+}
+
+export function useDeleteExpense(userId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (expenseId: string) => dbService.deleteExpense(userId, expenseId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['expenses', userId] });
+      void qc.invalidateQueries({ queryKey: ['dashboard', userId] });
+    },
+  });
+}
+
+export function useDashboardSummary(userId: string, startDate?: string, endDate?: string) {
+  return useQuery({
+    queryKey: ['dashboard', userId, startDate ?? '', endDate ?? ''],
+    queryFn: () => dbService.getDashboardSummary(userId, startDate, endDate),
   });
 }

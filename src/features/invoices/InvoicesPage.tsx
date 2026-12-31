@@ -1,0 +1,534 @@
+import { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  IndianRupee,
+  Printer,
+  ReceiptText,
+  RotateCcw,
+  Search,
+} from 'lucide-react';
+import { formatCurrency } from '@/domain/currency';
+import { formatPhoneDisplay } from '@/domain/phone';
+import { useInvoiceDetail, useInvoices } from '@/features/billing/hooks';
+import { useLanguage } from '@/localization';
+import { useWorkspaceStore } from '@/store/workspaceStore';
+import { InvoiceDetailRecord } from '@/types/billing';
+import { RecordPaymentModal } from '@/components/invoices/RecordPaymentModal';
+
+interface InvoicesPageProps {
+  onPrintInvoice: (invoice: InvoiceDetailRecord) => void;
+}
+
+export function InvoicesPage({ onPrintInvoice }: InvoicesPageProps) {
+  const { t } = useLanguage();
+  const activeUserId = useWorkspaceStore((s) => s.activeUserId);
+  const selectedInvoiceId = useWorkspaceStore((s) => s.selectedInvoiceId);
+  const openInvoiceDetail = useWorkspaceStore((s) => s.openInvoiceDetail);
+  const closeInvoiceDetail = useWorkspaceStore((s) => s.closeInvoiceDetail);
+  const openCustomerDetail = useWorkspaceStore((s) => s.openCustomerDetail);
+  const openBuyerDetail = useWorkspaceStore((s) => s.openBuyerDetail);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [partyFilter, setPartyFilter] = useState<'ALL' | 'CUSTOMER' | 'BUYER'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PAID' | 'BAKI'>('ALL');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+
+  const filters = useMemo(
+    () => ({
+      partyType: partyFilter,
+      paymentStatus: statusFilter,
+      startDate: startDate || undefined,
+      endDate: endDate || undefined,
+      searchQuery: searchQuery.trim() || undefined,
+    }),
+    [partyFilter, statusFilter, startDate, endDate, searchQuery],
+  );
+
+  const { data: invoices = [], isLoading, isError, error, refetch } = useInvoices(
+    activeUserId,
+    filters,
+  );
+  const { data: invoiceDetail, isLoading: loadingDetail } = useInvoiceDetail(
+    activeUserId,
+    selectedInvoiceId,
+  );
+
+  const totals = useMemo(() => {
+    let billed = 0;
+    let jama = 0;
+    let baki = 0;
+    for (const inv of invoices) {
+      billed += inv.totalAmount;
+      jama += inv.paidAmount;
+      baki += inv.remainingAmount;
+    }
+    return { billed, jama, baki };
+  }, [invoices]);
+
+  const currentIdx = useMemo(
+    () => (selectedInvoiceId ? invoices.findIndex((i) => i.id === selectedInvoiceId) : -1),
+    [invoices, selectedInvoiceId],
+  );
+
+  const prevInvoiceId = currentIdx > 0 ? invoices[currentIdx - 1]?.id ?? null : null;
+  const nextInvoiceId =
+    currentIdx >= 0 && currentIdx < invoices.length - 1
+      ? invoices[currentIdx + 1]?.id ?? null
+      : null;
+
+  // Detail View
+  if (selectedInvoiceId) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={closeInvoiceDetail}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface)] px-3 py-1.5 text-sm font-medium hover:bg-[var(--shayona-surface-subtle)]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            {t.invoices.backToList}
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {invoices.length > 1 && (
+              <div className="inline-flex rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-0.5">
+                <button
+                  type="button"
+                  disabled={!prevInvoiceId}
+                  onClick={() => prevInvoiceId && openInvoiceDetail(prevInvoiceId)}
+                  className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold disabled:opacity-40 hover:bg-[var(--shayona-surface-subtle)]"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  {t.invoices.prevInvoice}
+                </button>
+                <button
+                  type="button"
+                  disabled={!nextInvoiceId}
+                  onClick={() => nextInvoiceId && openInvoiceDetail(nextInvoiceId)}
+                  className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold disabled:opacity-40 hover:bg-[var(--shayona-surface-subtle)]"
+                >
+                  {t.invoices.nextInvoice}
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {invoiceDetail && invoiceDetail.remainingAmount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowPaymentModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--shayona-jama)] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90"
+              >
+                <IndianRupee className="h-3.5 w-3.5" />
+                {t.invoices.recordPaymentBtn}
+              </button>
+            )}
+
+            {invoiceDetail && (
+              <button
+                type="button"
+                onClick={() => onPrintInvoice(invoiceDetail)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--shayona-accent)] px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                {t.invoices.printInvoiceBtn}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {loadingDetail || !invoiceDetail ? (
+          <div className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-8 text-center text-sm text-[var(--shayona-text-secondary)]">
+            {t.common.loading}
+          </div>
+        ) : (
+          <>
+            {/* Invoice Header Summary Card */}
+            <section className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h1 className="text-xl font-bold">#{invoiceDetail.invoiceNumber}</h1>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        invoiceDetail.remainingAmount > 0
+                          ? 'bg-[var(--shayona-baki-bg)] text-[var(--shayona-baki)]'
+                          : 'bg-[var(--shayona-jama-bg)] text-[var(--shayona-jama)]'
+                      }`}
+                    >
+                      {invoiceDetail.remainingAmount > 0
+                        ? t.common.statusBaki
+                        : t.common.statusPaid}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        invoiceDetail.partyType === 'BUYER'
+                          ? openBuyerDetail(invoiceDetail.partyId)
+                          : openCustomerDetail(invoiceDetail.partyId)
+                      }
+                      className="font-semibold text-[var(--shayona-accent)] hover:underline"
+                    >
+                      {invoiceDetail.partyName}
+                    </button>
+                    <span className="rounded bg-[var(--shayona-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--shayona-text-secondary)]">
+                      {invoiceDetail.partyType === 'BUYER'
+                        ? t.common.buyerBadge
+                        : t.common.customerBadge}
+                    </span>
+                    {invoiceDetail.partyPhone && (
+                      <span className="text-[var(--shayona-text-secondary)]">
+                        · {formatPhoneDisplay(invoiceDetail.partyPhone)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="text-right text-xs text-[var(--shayona-text-secondary)]">
+                  <div>{t.invoices.date}</div>
+                  <div className="text-sm font-bold text-[var(--shayona-text)]">
+                    {invoiceDetail.invoiceDate}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] p-3">
+                  <div className="text-xs text-[var(--shayona-text-secondary)]">
+                    {t.billing.grandTotal}
+                  </div>
+                  <div className="mt-1 text-lg font-extrabold tabular-nums">
+                    {formatCurrency(invoiceDetail.totalAmount)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[var(--shayona-jama-border)] bg-[var(--shayona-jama-bg)] p-3">
+                  <div className="text-xs text-[var(--shayona-jama)]">{t.invoices.jama}</div>
+                  <div className="mt-1 text-lg font-extrabold text-[var(--shayona-jama)] tabular-nums">
+                    {formatCurrency(invoiceDetail.paidAmount)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[var(--shayona-baki-border)] bg-[var(--shayona-baki-bg)] p-3">
+                  <div className="text-xs text-[var(--shayona-baki)]">{t.invoices.baki}</div>
+                  <div className="mt-1 text-lg font-extrabold text-[var(--shayona-baki)] tabular-nums">
+                    {formatCurrency(invoiceDetail.remainingAmount)}
+                  </div>
+                </div>
+              </div>
+
+              {invoiceDetail.notes && (
+                <div className="mt-3 text-xs text-[var(--shayona-text-secondary)]">
+                  <span className="font-semibold">{t.receipt.printNotes}: </span>
+                  {invoiceDetail.notes}
+                </div>
+              )}
+            </section>
+
+            {/* Line Items Table */}
+            <section className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-5">
+              <h2 className="text-sm font-bold mb-3">
+                {t.invoices.itemsTitle} ({invoiceDetail.items.length})
+              </h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm border-collapse">
+                  <thead>
+                    <tr className="border-b border-[var(--shayona-border)] text-xs uppercase text-[var(--shayona-text-secondary)]">
+                      <th className="py-2 pr-3 w-12">#</th>
+                      <th className="py-2 pr-3">{t.billing.colItem}</th>
+                      <th className="py-2 pr-3 text-right">{t.billing.colQty}</th>
+                      <th className="py-2 pr-3 text-right">{t.billing.colRate}</th>
+                      <th className="py-2 text-right">{t.billing.colAmount}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--shayona-border)]">
+                    {invoiceDetail.items.map((item, idx) => (
+                      <tr key={item.id}>
+                        <td className="py-2.5 pr-3 text-[var(--shayona-text-secondary)]">
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 pr-3 font-medium">{item.itemName}</td>
+                        <td className="py-2.5 pr-3 text-right tabular-nums">{item.quantity}</td>
+                        <td className="py-2.5 pr-3 text-right tabular-nums">
+                          {formatCurrency(item.rate)}
+                        </td>
+                        <td className="py-2.5 text-right font-semibold tabular-nums">
+                          {formatCurrency(item.amount)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* Payment History Table */}
+            <section className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-5">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-sm font-bold">
+                  {t.invoices.paymentHistory} ({invoiceDetail.payments.length})
+                </h2>
+              </div>
+              {invoiceDetail.payments.length === 0 ? (
+                <p className="text-sm text-[var(--shayona-text-secondary)]">
+                  {t.invoices.noPaymentsYet}
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm border-collapse">
+                    <thead>
+                      <tr className="border-b border-[var(--shayona-border)] text-xs uppercase text-[var(--shayona-text-secondary)]">
+                        <th className="py-2 pr-4">{t.invoices.date}</th>
+                        <th className="py-2 pr-4">{t.receipt.printNotes}</th>
+                        <th className="py-2 text-right">{t.invoices.jama}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--shayona-border)]">
+                      {invoiceDetail.payments.map((pay) => (
+                        <tr key={pay.id}>
+                          <td className="py-2.5 pr-4">{pay.paymentDate}</td>
+                          <td className="py-2.5 pr-4 text-[var(--shayona-text-secondary)]">
+                            {pay.notes ?? '—'}
+                          </td>
+                          <td className="py-2.5 text-right font-bold text-[var(--shayona-jama)] tabular-nums">
+                            +{formatCurrency(pay.amount)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {showPaymentModal && (
+              <RecordPaymentModal
+                invoice={invoiceDetail}
+                onClose={() => setShowPaymentModal(false)}
+              />
+            )}
+          </>
+        )}
+      </div>
+    );
+  }
+
+  // List View
+  return (
+    <div className="mx-auto max-w-6xl space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] px-5 py-4">
+        <div>
+          <h1 className="text-lg font-bold">{t.invoices.title}</h1>
+          <p className="text-xs text-[var(--shayona-text-secondary)]">{t.invoices.subtitle}</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs">
+          <div>
+            <span className="text-[var(--shayona-text-secondary)]">{t.invoices.summaryBilled}: </span>
+            <span className="font-bold tabular-nums">{formatCurrency(totals.billed)}</span>
+          </div>
+          <div>
+            <span className="text-[var(--shayona-jama)]">{t.invoices.summaryJama}: </span>
+            <span className="font-bold text-[var(--shayona-jama)] tabular-nums">
+              {formatCurrency(totals.jama)}
+            </span>
+          </div>
+          <div>
+            <span className="text-[var(--shayona-baki)]">{t.invoices.summaryBaki}: </span>
+            <span className="font-bold text-[var(--shayona-baki)] tabular-nums">
+              {formatCurrency(totals.baki)}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-4">
+        <div className="md:col-span-4 relative">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--shayona-text-muted)]" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={t.invoices.searchPlaceholder}
+            className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] pl-9 pr-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--shayona-accent)]"
+          />
+        </div>
+
+        <div className="md:col-span-2">
+          <select
+            aria-label={t.invoices.allParties}
+            value={partyFilter}
+            onChange={(e) => setPartyFilter(e.target.value as 'ALL' | 'CUSTOMER' | 'BUYER')}
+            className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-3 py-2 text-xs"
+          >
+            <option value="ALL">{t.invoices.allParties}</option>
+            <option value="CUSTOMER">{t.invoices.customersOnly}</option>
+            <option value="BUYER">{t.invoices.buyersOnly}</option>
+          </select>
+        </div>
+
+        <div className="md:col-span-2">
+          <select
+            aria-label={t.invoices.allStatuses}
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'PAID' | 'BAKI')}
+            className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-3 py-2 text-xs"
+          >
+            <option value="ALL">{t.invoices.allStatuses}</option>
+            <option value="BAKI">{t.invoices.bakiOnly}</option>
+            <option value="PAID">{t.invoices.paidOnly}</option>
+          </select>
+        </div>
+
+        <div className="md:col-span-4 flex items-center gap-2">
+          <input
+            type="date"
+            aria-label={t.invoices.fromDate}
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            className="flex-1 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-2 text-xs"
+          />
+          <input
+            type="date"
+            aria-label={t.invoices.toDate}
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="flex-1 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-2 text-xs"
+          />
+          {(searchQuery || partyFilter !== 'ALL' || statusFilter !== 'ALL' || startDate || endDate) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setPartyFilter('ALL');
+                setStatusFilter('ALL');
+                setStartDate('');
+                setEndDate('');
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--shayona-border)] px-2.5 py-2 text-xs font-medium hover:bg-[var(--shayona-surface-subtle)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {t.invoices.clearFilters}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {isError ? (
+        <div className="rounded-xl border border-[var(--shayona-baki-border)] bg-[var(--shayona-baki-bg)] p-5 text-sm text-[var(--shayona-baki)] flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4" />
+            <span>{error instanceof Error ? error.message : 'Failed to load invoices.'}</span>
+          </div>
+          <button type="button" onClick={() => void refetch()} className="font-semibold underline">
+            {t.common.retry}
+          </button>
+        </div>
+      ) : isLoading ? (
+        <div className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-10 text-center text-sm text-[var(--shayona-text-secondary)]">
+          {t.common.loading}
+        </div>
+      ) : invoices.length === 0 ? (
+        <div className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-12 text-center">
+          <ReceiptText className="mx-auto h-10 w-10 text-[var(--shayona-text-muted)]" />
+          <h2 className="mt-3 text-base font-bold">{t.invoices.emptyTitle}</h2>
+          <p className="mt-1 text-xs text-[var(--shayona-text-secondary)]">
+            {t.invoices.emptySubtitle}
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)]">
+          <table className="w-full text-left text-sm border-collapse">
+            <thead>
+              <tr className="border-b border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] text-xs uppercase text-[var(--shayona-text-secondary)]">
+                <th className="px-4 py-3">{t.invoices.invoiceNumber}</th>
+                <th className="px-4 py-3">{t.invoices.party}</th>
+                <th className="px-4 py-3">{t.invoices.date}</th>
+                <th className="px-4 py-3 text-right">{t.invoices.total}</th>
+                <th className="px-4 py-3 text-right">{t.invoices.jama}</th>
+                <th className="px-4 py-3 text-right">{t.invoices.baki}</th>
+                <th className="px-4 py-3 text-center">{t.invoices.status}</th>
+                <th className="px-4 py-3 text-right">{t.common.actions}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--shayona-border)]">
+              {invoices.map((inv) => (
+                <tr key={inv.id} className="hover:bg-[var(--shayona-surface-subtle)]">
+                  <td className="px-4 py-3 font-bold">
+                    <button
+                      type="button"
+                      onClick={() => openInvoiceDetail(inv.id)}
+                      className="text-[var(--shayona-accent)] hover:underline"
+                    >
+                      #{inv.invoiceNumber}
+                    </button>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-medium">{inv.partyName}</span>
+                      <span className="rounded bg-[var(--shayona-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--shayona-text-secondary)]">
+                        {inv.partyType === 'BUYER'
+                          ? t.common.buyerBadge
+                          : t.common.customerBadge}
+                      </span>
+                    </div>
+                    {inv.partyPhone && (
+                      <div className="text-[11px] text-[var(--shayona-text-secondary)]">
+                        {formatPhoneDisplay(inv.partyPhone)}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-[var(--shayona-text-secondary)]">
+                    {inv.invoiceDate}
+                  </td>
+                  <td className="px-4 py-3 text-right font-semibold tabular-nums">
+                    {formatCurrency(inv.totalAmount)}
+                  </td>
+                  <td className="px-4 py-3 text-right font-semibold text-[var(--shayona-jama)] tabular-nums">
+                    {formatCurrency(inv.paidAmount)}
+                  </td>
+                  <td
+                    className={`px-4 py-3 text-right font-bold tabular-nums ${
+                      inv.remainingAmount > 0
+                        ? 'text-[var(--shayona-baki)]'
+                        : 'text-[var(--shayona-jama)]'
+                    }`}
+                  >
+                    {formatCurrency(inv.remainingAmount)}
+                  </td>
+                  <td className="px-4 py-3 text-center">
+                    <span
+                      className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        inv.remainingAmount > 0
+                          ? 'bg-[var(--shayona-baki-bg)] text-[var(--shayona-baki)]'
+                          : 'bg-[var(--shayona-jama-bg)] text-[var(--shayona-jama)]'
+                      }`}
+                    >
+                      {inv.remainingAmount > 0 ? t.common.statusBaki : t.common.statusPaid}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => openInvoiceDetail(inv.id)}
+                      className="rounded-lg border border-[var(--shayona-border)] px-2.5 py-1 text-xs font-semibold hover:bg-[var(--shayona-surface)]"
+                    >
+                      {t.common.viewDetail}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
