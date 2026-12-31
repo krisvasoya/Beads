@@ -458,6 +458,15 @@ pub fn create_customer(
     user_id: &str,
     input: CustomerInput,
 ) -> Result<CustomerSummary, String> {
+    create_customer_with_id(conn, user_id, None, input)
+}
+
+pub(crate) fn create_customer_with_id(
+    conn: &mut Connection,
+    user_id: &str,
+    caller_id: Option<&str>,
+    input: CustomerInput,
+) -> Result<CustomerSummary, String> {
     let uid = validate_user_id(user_id)?;
     let name = input.name.trim().to_string();
     if name.len() < 2 {
@@ -465,7 +474,29 @@ pub fn create_customer(
     }
     let phone = clean_optional(input.phone);
     let address = clean_optional(input.address);
-    let id = Uuid::new_v4().to_string();
+
+    if let Some(cid) = caller_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let existing: Option<i64> = conn
+            .query_row(
+                "SELECT deleted_locally FROM customers WHERE id = ?1 AND user_id = ?2",
+                params![cid, uid],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to check customer idempotency: {e}"))?;
+        if let Some(deleted_flag) = existing {
+            if deleted_flag != 0 {
+                return Err("Customer ID already exists in deleted state.".to_string());
+            }
+            return get_customer_detail(conn, &uid, cid).map(|d| d.customer);
+        }
+    }
+
+    let id = caller_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
     let now = Utc::now().to_rfc3339();
 
     let tx = conn
@@ -661,6 +692,15 @@ pub fn create_product(
     user_id: &str,
     input: ProductInput,
 ) -> Result<ProductRecord, String> {
+    create_product_with_id(conn, user_id, None, input)
+}
+
+pub(crate) fn create_product_with_id(
+    conn: &Connection,
+    user_id: &str,
+    caller_id: Option<&str>,
+    input: ProductInput,
+) -> Result<ProductRecord, String> {
     let uid = validate_user_id(user_id)?;
     let name = input.name.trim().to_string();
     if name.is_empty() {
@@ -674,7 +714,45 @@ pub fn create_product(
         return Err("Selling rate cannot be negative.".to_string());
     }
     let description = clean_optional(input.description);
-    let id = Uuid::new_v4().to_string();
+
+    if let Some(pid) = caller_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let existing: Option<(i64, ProductRecord)> = conn
+            .query_row(
+                "SELECT deleted_locally, id, user_id, name, unit, selling_rate, description, created_at, updated_at
+                 FROM products WHERE id = ?1 AND user_id = ?2",
+                params![pid, uid],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        ProductRecord {
+                            id: row.get(1)?,
+                            user_id: row.get(2)?,
+                            name: row.get(3)?,
+                            unit: row.get(4)?,
+                            selling_rate: row.get(5)?,
+                            description: row.get(6)?,
+                            created_at: row.get(7)?,
+                            updated_at: row.get(8)?,
+                        },
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| format!("Failed to check product idempotency: {e}"))?;
+
+        if let Some((deleted_flag, rec)) = existing {
+            if deleted_flag != 0 {
+                return Err("Product ID already exists in deleted state.".to_string());
+            }
+            return Ok(rec);
+        }
+    }
+
+    let id = caller_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
     let now = Utc::now().to_rfc3339();
 
     conn.execute(

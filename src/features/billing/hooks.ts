@@ -408,3 +408,44 @@ export function useRestoreBackup() {
     },
   });
 }
+
+// ==============================================================================
+// Mobile LAN Sync & Pairing Hooks (Phase 1)
+// ==============================================================================
+
+export function useMobileSyncStatus() {
+  return useQuery({
+    queryKey: ['mobile-sync-status'],
+    queryFn: () => dbService.syncGetStatus(),
+  });
+}
+
+export function useSetMobileSyncEnabled() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) => dbService.syncSetEnabled(enabled),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['mobile-sync-status'] });
+    },
+  });
+}
+
+export function usePairMobileDevice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (deviceName: string) => dbService.syncPairNewDevice(deviceName),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['mobile-sync-status'] });
+    },
+  });
+}
+
+export function useRevokeMobileDevice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (deviceId: string) => dbService.syncRevokeDevice(deviceId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['mobile-sync-status'] });
+    },
+  });
+}

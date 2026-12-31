@@ -9,11 +9,13 @@ use chrono::Utc;
 use rusqlite::{params, Connection};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+pub const DEFAULT_LOCAL_USER_ID: &str = "local-owner-default";
+
 pub struct DbState {
-    pub conn: Mutex<Connection>,
+    pub conn: Arc<Mutex<Connection>>,
     pub db_path: PathBuf,
     pub default_backup_dir: PathBuf,
 }

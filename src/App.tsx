@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DesktopShell } from '@/components/layout/DesktopShell';
 import { PrintableInvoiceSheet } from '@/components/invoices/PrintableInvoiceSheet';
@@ -14,11 +15,12 @@ import { ProductsPage } from '@/features/products/ProductsPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
 import { useIdleLockMinutes, useLocalAuthStatus, useShopProfile } from '@/features/billing/hooks';
 import { useLanguageStore } from '@/localization';
+import { isTauriRuntime } from '@/services/runtime';
 import { useThemeStore } from '@/theme/themeStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { InvoiceDetailRecord } from '@/types/billing';
 
-function ShayonaWorkspace() {
+function ShayonaWorkspace({ queryClient }: { queryClient: QueryClient }) {
   const activeUserId = useWorkspaceStore((s) => s.activeUserId);
   const activeRoute = useWorkspaceStore((s) => s.activeRoute);
   const isLocked = useWorkspaceStore((s) => s.isLocked);
@@ -39,6 +41,25 @@ function ShayonaWorkspace() {
     void useLanguageStore.getState().initializeLanguage();
     void useThemeStore.getState().initializeTheme();
   }, []);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    let unlistenFn: (() => void) | null = null;
+    void listen('shayona-sync-updated', () => {
+      void queryClient.invalidateQueries();
+    }).then((fn) => {
+      if (active) {
+        unlistenFn = fn;
+      } else {
+        fn();
+      }
+    });
+    return () => {
+      active = false;
+      if (unlistenFn) unlistenFn();
+    };
+  }, [queryClient]);
 
   useEffect(() => {
     if (!appLockEnabled) return;
@@ -142,7 +163,7 @@ export function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <ShayonaWorkspace />
+      <ShayonaWorkspace queryClient={queryClient} />
     </QueryClientProvider>
   );
 }

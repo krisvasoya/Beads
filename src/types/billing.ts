@@ -331,3 +331,29 @@ export interface DiscoveredBackupFile {
   valid: boolean;
   error: string | null;
 }
+
+export interface PairedDeviceSummary {
+  id: string;
+  deviceName: string;
+  prefix: string;
+  createdAt: string;
+  revokedAt: string | null;
+  lastSyncAt: string | null;
+  active: boolean;
+}
+
+export interface MobileSyncStatus {
+  enabled: boolean;
+  port: number;
+  localIp: string;
+  devices: PairedDeviceSummary[];
+}
+
+export interface PairNewDeviceResponse {
+  device: PairedDeviceSummary;
+  token: string;
+  qrPayloadJson: string;
+  qrSvg: string;
+  localIp: string;
+  port: number;
+}

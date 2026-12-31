@@ -419,6 +419,15 @@ pub fn create_buyer(
     user_id: &str,
     input: BuyerInput,
 ) -> Result<BuyerSummary, String> {
+    create_buyer_with_id(conn, user_id, None, input)
+}
+
+pub(crate) fn create_buyer_with_id(
+    conn: &mut Connection,
+    user_id: &str,
+    caller_id: Option<&str>,
+    input: BuyerInput,
+) -> Result<BuyerSummary, String> {
     let uid = validate_user_id(user_id)?;
     let name = input.name.trim().to_string();
     if name.len() < 2 {
@@ -426,7 +435,29 @@ pub fn create_buyer(
     }
     let phone = clean_optional(input.phone);
     let address = clean_optional(input.address);
-    let id = Uuid::new_v4().to_string();
+
+    if let Some(bid) = caller_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let existing: Option<i64> = conn
+            .query_row(
+                "SELECT deleted_locally FROM buyers WHERE id = ?1 AND user_id = ?2",
+                params![bid, uid],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to check buyer idempotency: {e}"))?;
+        if let Some(deleted_flag) = existing {
+            if deleted_flag != 0 {
+                return Err("Buyer ID already exists in deleted state.".to_string());
+            }
+            return get_buyer_detail(conn, &uid, bid).map(|d| d.buyer);
+        }
+    }
+
+    let id = caller_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
     let now = Utc::now().to_rfc3339();
 
     let tx = conn
@@ -738,6 +769,15 @@ pub fn create_expense(
     user_id: &str,
     input: ExpenseInput,
 ) -> Result<ExpenseRecord, String> {
+    create_expense_with_id(conn, user_id, None, input)
+}
+
+pub(crate) fn create_expense_with_id(
+    conn: &mut Connection,
+    user_id: &str,
+    caller_id: Option<&str>,
+    input: ExpenseInput,
+) -> Result<ExpenseRecord, String> {
     let uid = validate_user_id(user_id)?;
     let expense_date = input.expense_date.trim().to_string();
     if expense_date.is_empty() {
@@ -747,7 +787,42 @@ pub fn create_expense(
         return Err("Expense amount must be greater than zero.".to_string());
     }
 
-    let id = Uuid::new_v4().to_string();
+    if let Some(eid) = caller_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let existing: Option<(i64, ExpenseRecord)> = conn
+            .query_row(
+                "SELECT deleted_locally, id, user_id, expense_date, amount, created_at, updated_at
+                 FROM expenses WHERE id = ?1 AND user_id = ?2",
+                params![eid, uid],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        ExpenseRecord {
+                            id: row.get(1)?,
+                            user_id: row.get(2)?,
+                            expense_date: row.get(3)?,
+                            amount: row.get(4)?,
+                            created_at: row.get(5)?,
+                            updated_at: row.get(6)?,
+                        },
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| format!("Failed to check expense idempotency: {e}"))?;
+
+        if let Some((deleted_flag, rec)) = existing {
+            if deleted_flag != 0 {
+                return Err("Expense ID already exists in deleted state.".to_string());
+            }
+            return Ok(rec);
+        }
+    }
+
+    let id = caller_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
     let now = Utc::now().to_rfc3339();
 
     let tx = conn
