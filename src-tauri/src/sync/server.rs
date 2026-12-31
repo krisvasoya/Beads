@@ -2,10 +2,11 @@
 
 use rusqlite::Connection;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 use crate::db::commands::get_or_create_profile;
@@ -19,10 +20,84 @@ use super::pairing::{
 pub const SYNC_UPDATED_EVENT: &str = "shayona-sync-updated";
 pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_SYNC_OPERATIONS: usize = 500;
+pub const MAX_CONCURRENT_CONNECTIONS: usize = 64;
+pub const MAX_CONNECTIONS_PER_IP: usize = 4;
+pub const HEADER_READ_DEADLINE: Duration = Duration::from_secs(5);
+pub const BODY_READ_DEADLINE: Duration = Duration::from_secs(15);
 const MAX_HEADER_BYTES: usize = 16 * 1024;
-const SYNC_WORKER_THREADS: usize = 4;
-const SYNC_QUEUE_CAPACITY: usize = 16;
-const SOCKET_IO_TIMEOUT: Duration = Duration::from_secs(15);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
+const REJECT_WRITE_TIMEOUT: Duration = Duration::from_millis(200);
+
+#[derive(Debug, Default)]
+struct ConnectionCounts {
+    total: usize,
+    by_ip: HashMap<IpAddr, usize>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ConnectionTracker {
+    inner: Arc<Mutex<ConnectionCounts>>,
+}
+
+pub(crate) struct ActiveConnectionGuard {
+    tracker: ConnectionTracker,
+    ip: IpAddr,
+}
+
+impl Drop for ActiveConnectionGuard {
+    fn drop(&mut self) {
+        if let Ok(mut counts) = self.tracker.inner.lock() {
+            counts.total = counts.total.saturating_sub(1);
+            if let Some(entry) = counts.by_ip.get_mut(&self.ip) {
+                if *entry <= 1 {
+                    counts.by_ip.remove(&self.ip);
+                } else {
+                    *entry -= 1;
+                }
+            }
+        }
+    }
+}
+
+impl ConnectionTracker {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn try_acquire(&self, ip: IpAddr) -> Option<ActiveConnectionGuard> {
+        let mut counts = self.inner.lock().ok()?;
+        let per_ip = counts.by_ip.get(&ip).copied().unwrap_or(0);
+        if counts.total >= MAX_CONCURRENT_CONNECTIONS || per_ip >= MAX_CONNECTIONS_PER_IP {
+            return None;
+        }
+        counts.total += 1;
+        counts.by_ip.insert(ip, per_ip + 1);
+        Some(ActiveConnectionGuard {
+            tracker: self.clone(),
+            ip,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_total(&self) -> usize {
+        self.inner.lock().map(|c| c.total).unwrap_or(0)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ServerDeadlines {
+    header: Duration,
+    body: Duration,
+}
+
+impl Default for ServerDeadlines {
+    fn default() -> Self {
+        Self {
+            header: HEADER_READ_DEADLINE,
+            body: BODY_READ_DEADLINE,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,6 +170,7 @@ fn status_reason(status: u16) -> &'static str {
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",
+        408 => "Request Timeout",
         413 => "Payload Too Large",
         500 => "Internal Server Error",
         503 => "Service Unavailable",
@@ -197,18 +273,119 @@ struct ParsedHeaders {
     expects_continue: bool,
 }
 
-fn read_http_headers(reader: &mut BufReader<&TcpStream>) -> Result<ParsedHeaders, HttpReply> {
+fn set_remaining_read_timeout(
+    stream: &TcpStream,
+    deadline: Instant,
+    msg: &str,
+) -> Result<(), HttpReply> {
+    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+        return Err(json_error(408, msg));
+    };
+    if remaining.is_zero() {
+        return Err(json_error(408, msg));
+    }
+    let _ = stream.set_read_timeout(Some(remaining));
+    Ok(())
+}
+
+fn read_line_with_deadline(
+    stream: &TcpStream,
+    reader: &mut BufReader<&TcpStream>,
+    deadline: Instant,
+    max_len: usize,
+    timeout_msg: &str,
+) -> Result<Option<String>, HttpReply> {
+    let mut raw = Vec::new();
+    loop {
+        set_remaining_read_timeout(stream, deadline, timeout_msg)?;
+        let buf = match reader.fill_buf() {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                return Err(json_error(408, timeout_msg));
+            }
+            Err(_) => return Err(json_error(400, "Failed to read HTTP request.")),
+        };
+        if buf.is_empty() {
+            if raw.is_empty() {
+                return Ok(None);
+            }
+            return Err(json_error(400, "Unexpected EOF while reading HTTP request."));
+        }
+        if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+            let take = pos + 1;
+            if raw.len() + take > max_len {
+                return Err(json_error(400, "HTTP headers exceed size limit."));
+            }
+            raw.extend_from_slice(&buf[..take]);
+            reader.consume(take);
+            break;
+        }
+        let take = buf.len();
+        if raw.len() + take > max_len {
+            return Err(json_error(400, "HTTP headers exceed size limit."));
+        }
+        raw.extend_from_slice(buf);
+        reader.consume(take);
+    }
+    String::from_utf8(raw)
+        .map(Some)
+        .map_err(|_| json_error(400, "HTTP request must be valid UTF-8."))
+}
+
+fn read_exact_with_deadline(
+    stream: &TcpStream,
+    reader: &mut BufReader<&TcpStream>,
+    mut out: &mut [u8],
+    deadline: Instant,
+    timeout_msg: &str,
+) -> Result<(), HttpReply> {
+    while !out.is_empty() {
+        set_remaining_read_timeout(stream, deadline, timeout_msg)?;
+        match reader.read(out) {
+            Ok(0) => return Err(json_error(400, "Incomplete sync request payload.")),
+            Ok(n) => {
+                out = &mut out[n..];
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                return Err(json_error(408, timeout_msg));
+            }
+            Err(_) => return Err(json_error(400, "Failed to read sync request payload.")),
+        }
+    }
+    Ok(())
+}
+
+fn read_http_headers(
+    stream: &TcpStream,
+    reader: &mut BufReader<&TcpStream>,
+    deadline: Instant,
+) -> Result<ParsedHeaders, HttpReply> {
     let mut total_bytes = 0usize;
     let mut lines: Vec<String> = Vec::new();
     loop {
-        let mut line = String::new();
-        let n = reader
-            .read_line(&mut line)
-            .map_err(|_| json_error(400, "Failed to read HTTP request headers."))?;
-        if n == 0 {
+        let Some(line) = read_line_with_deadline(
+            stream,
+            reader,
+            deadline,
+            MAX_HEADER_BYTES.saturating_sub(total_bytes),
+            "Timed out reading HTTP request headers.",
+        )?
+        else {
             return Err(json_error(400, "Unexpected EOF while reading HTTP headers."));
-        }
-        total_bytes += n;
+        };
+        total_bytes += line.len();
         if total_bytes > MAX_HEADER_BYTES {
             return Err(json_error(400, "HTTP headers exceed size limit."));
         }
@@ -295,25 +472,30 @@ fn read_http_headers(reader: &mut BufReader<&TcpStream>) -> Result<ParsedHeaders
     })
 }
 
-fn read_chunked_body(reader: &mut BufReader<&TcpStream>) -> Result<String, HttpReply> {
+fn read_chunked_body(
+    stream: &TcpStream,
+    reader: &mut BufReader<&TcpStream>,
+    deadline: Instant,
+) -> Result<String, HttpReply> {
+    const BODY_TIMEOUT_MSG: &str = "Timed out reading sync request body.";
     let mut out = Vec::new();
     loop {
-        let mut size_line = String::new();
-        let n = reader
-            .read_line(&mut size_line)
-            .map_err(|_| json_error(400, "Failed to read chunk size."))?;
-        if n == 0 {
+        let Some(size_line) =
+            read_line_with_deadline(stream, reader, deadline, 1024, BODY_TIMEOUT_MSG)?
+        else {
             return Err(json_error(400, "Incomplete chunked body."));
-        }
+        };
         let hex_part = size_line.split(';').next().unwrap_or("").trim();
         let chunk_len = usize::from_str_radix(hex_part, 16)
             .map_err(|_| json_error(400, "Invalid chunk size."))?;
         if chunk_len == 0 {
             loop {
-                let mut trailer = String::new();
-                if reader.read_line(&mut trailer).unwrap_or(0) == 0
-                    || trailer.trim_end_matches(&['\r', '\n'][..]).is_empty()
-                {
+                let trailer =
+                    read_line_with_deadline(stream, reader, deadline, 4096, BODY_TIMEOUT_MSG)?;
+                let Some(line) = trailer else {
+                    break;
+                };
+                if line.trim_end_matches(&['\r', '\n'][..]).is_empty() {
                     break;
                 }
             }
@@ -324,23 +506,21 @@ fn read_chunked_body(reader: &mut BufReader<&TcpStream>) -> Result<String, HttpR
         }
         let start = out.len();
         out.resize(start + chunk_len, 0);
-        reader
-            .read_exact(&mut out[start..])
-            .map_err(|_| json_error(400, "Incomplete chunked body."))?;
+        read_exact_with_deadline(stream, reader, &mut out[start..], deadline, BODY_TIMEOUT_MSG)?;
         let mut crlf = [0u8; 2];
-        reader
-            .read_exact(&mut crlf)
-            .map_err(|_| json_error(400, "Malformed chunk terminator."))?;
+        read_exact_with_deadline(stream, reader, &mut crlf, deadline, BODY_TIMEOUT_MSG)?;
     }
     String::from_utf8(out).map_err(|_| json_error(400, "Sync request body must be UTF-8."))
 }
 
 fn read_request_body(
+    stream: &TcpStream,
     reader: &mut BufReader<&TcpStream>,
     headers: &ParsedHeaders,
+    deadline: Instant,
 ) -> Result<String, HttpReply> {
     if headers.is_chunked {
-        return read_chunked_body(reader);
+        return read_chunked_body(stream, reader, deadline);
     }
     let Some(len) = headers.content_length else {
         return Ok(String::new());
@@ -348,11 +528,14 @@ fn read_request_body(
     if len > MAX_BODY_BYTES {
         return Err(json_error(413, "Sync request payload too large."));
     }
-    let mut buf = Vec::with_capacity(len.min(64 * 1024));
-    let read_res = reader.take(len as u64).read_to_end(&mut buf);
-    if read_res.is_err() || buf.len() != len {
-        return Err(json_error(400, "Incomplete sync request payload."));
-    }
+    let mut buf = vec![0u8; len];
+    read_exact_with_deadline(
+        stream,
+        reader,
+        &mut buf,
+        deadline,
+        "Timed out reading sync request body.",
+    )?;
     String::from_utf8(buf).map_err(|_| json_error(400, "Sync request body must be UTF-8."))
 }
 
@@ -360,14 +543,15 @@ fn serve_tcp_connection(
     mut stream: TcpStream,
     conn_arc: &Arc<Mutex<Connection>>,
     app_handle: Option<&AppHandle>,
+    deadlines: ServerDeadlines,
 ) {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(SOCKET_IO_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(SOCKET_IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
 
+    let header_deadline = Instant::now() + deadlines.header;
     let stream_ref = &stream;
     let mut reader = BufReader::new(stream_ref);
-    let headers = match read_http_headers(&mut reader) {
+    let headers = match read_http_headers(&stream, &mut reader, header_deadline) {
         Ok(h) => h,
         Err(reply) => {
             drop(reader);
@@ -399,7 +583,8 @@ fn serve_tcp_connection(
             let _ = (&stream).write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
             let _ = (&stream).flush();
         }
-        match read_request_body(&mut reader, &headers) {
+        let body_deadline = Instant::now() + deadlines.body;
+        match read_request_body(&stream, &mut reader, &headers, body_deadline) {
             Ok(b) => b,
             Err(reply) => {
                 drop(reader);
@@ -440,46 +625,48 @@ fn serve_tcp_connection(
     write_http_reply(&mut stream, &reply);
 }
 
-/// Dispatches incoming TCP connections across a bounded worker pool so slow or
-/// stalled clients cannot block other requests or hold the SQLite mutex over network I/O.
-fn spawn_worker_pool(
-    conn_arc: Arc<Mutex<Connection>>,
-    app_handle: Option<AppHandle>,
-) -> std::sync::mpsc::SyncSender<TcpStream> {
-    let (tx, rx) = std::sync::mpsc::sync_channel::<TcpStream>(SYNC_QUEUE_CAPACITY);
-    let rx_shared = Arc::new(Mutex::new(rx));
+/// Spawns one thread per accepted TCP connection while enforcing global (64)
+/// and per-IP (4) concurrency caps so slow/silent clients cannot starve valid peers.
+fn dispatch_connection(
+    tracker: &ConnectionTracker,
+    mut stream: TcpStream,
+    conn_arc: &Arc<Mutex<Connection>>,
+    app_handle: Option<&AppHandle>,
+    deadlines: ServerDeadlines,
+) {
+    let ip = stream
+        .peer_addr()
+        .map(|addr| addr.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
 
-    for _ in 0..SYNC_WORKER_THREADS {
-        let rx_clone = Arc::clone(&rx_shared);
-        let conn_clone = Arc::clone(&conn_arc);
-        let app_clone = app_handle.clone();
-        std::thread::spawn(move || loop {
-            let next_stream = {
-                let Ok(rx_guard) = rx_clone.lock() else {
-                    break;
-                };
-                rx_guard.recv()
-            };
-            let Ok(stream) = next_stream else {
-                break;
-            };
-            serve_tcp_connection(stream, &conn_clone, app_clone.as_ref());
-        });
-    }
+    let Some(guard) = tracker.try_acquire(ip) else {
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_write_timeout(Some(REJECT_WRITE_TIMEOUT));
+        write_http_reply(
+            &mut stream,
+            &json_error(503, "Too many concurrent sync connections."),
+        );
+        return;
+    };
 
-    tx
-}
-
-fn enqueue_connection(tx: &std::sync::mpsc::SyncSender<TcpStream>, stream: TcpStream) {
-    if let Err(std::sync::mpsc::TrySendError::Full(mut s)) = tx.try_send(stream) {
-        let reply = json_error(503, "Sync server is busy. Please retry.");
-        write_http_reply(&mut s, &reply);
+    let conn_clone = Arc::clone(conn_arc);
+    let app_clone = app_handle.cloned();
+    if std::thread::Builder::new()
+        .name("shayona-sync-conn".to_string())
+        .spawn(move || {
+            let _active_guard = guard;
+            serve_tcp_connection(stream, &conn_clone, app_clone.as_ref(), deadlines);
+        })
+        .is_err()
+    {
+        // Guard drops automatically here if thread spawn fails.
     }
 }
 
 /// Spawns the background LAN HTTP sync server on `0.0.0.0:8787` inside the Tauri process.
 pub fn spawn_sync_server(app_handle: AppHandle, conn_arc: Arc<Mutex<Connection>>) {
-    let worker_tx = spawn_worker_pool(conn_arc, Some(app_handle));
+    let tracker = ConnectionTracker::new();
+    let deadlines = ServerDeadlines::default();
     std::thread::spawn(move || {
         let bind_addr = format!("0.0.0.0:{SYNC_SERVER_PORT}");
         let listener = match TcpListener::bind(&bind_addr) {
@@ -491,7 +678,7 @@ pub fn spawn_sync_server(app_handle: AppHandle, conn_arc: Arc<Mutex<Connection>>
         };
 
         for stream in listener.incoming().flatten() {
-            enqueue_connection(&worker_tx, stream);
+            dispatch_connection(&tracker, stream, &conn_arc, Some(&app_handle), deadlines);
         }
     });
 }
@@ -500,28 +687,94 @@ pub fn spawn_sync_server(app_handle: AppHandle, conn_arc: Arc<Mutex<Connection>>
 pub(crate) fn spawn_ephemeral_test_server(
     conn_arc: Arc<Mutex<Connection>>,
 ) -> (std::net::SocketAddr, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let (addr_v4, _addr_v6, stop_flag) =
+        spawn_test_server_impl(conn_arc, ServerDeadlines::default(), false);
+    (addr_v4, stop_flag)
+}
+
+#[cfg(test)]
+pub(crate) fn spawn_dual_test_server(
+    conn_arc: Arc<Mutex<Connection>>,
+) -> (
+    std::net::SocketAddr,
+    std::net::SocketAddr,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    spawn_test_server_impl(conn_arc, ServerDeadlines::default(), true)
+}
+
+#[cfg(test)]
+pub(crate) fn spawn_deadline_test_server(
+    conn_arc: Arc<Mutex<Connection>>,
+    header_deadline: Duration,
+    body_deadline: Duration,
+) -> (std::net::SocketAddr, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let deadlines = ServerDeadlines {
+        header: header_deadline,
+        body: body_deadline,
+    };
+    let (addr_v4, _addr_v6, stop_flag) = spawn_test_server_impl(conn_arc, deadlines, false);
+    (addr_v4, stop_flag)
+}
+
+#[cfg(test)]
+fn spawn_test_server_impl(
+    conn_arc: Arc<Mutex<Connection>>,
+    deadlines: ServerDeadlines,
+    bind_v6: bool,
+) -> (
+    std::net::SocketAddr,
+    std::net::SocketAddr,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
-    let addr = listener.local_addr().expect("resolve ephemeral socket addr");
-    listener
+    let listener_v4 = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral v4 port");
+    let addr_v4 = listener_v4.local_addr().expect("resolve v4 addr");
+    listener_v4
         .set_nonblocking(true)
-        .expect("configure nonblocking test listener");
-    let worker_tx = spawn_worker_pool(conn_arc, None);
+        .expect("configure nonblocking v4 listener");
+
+    let tracker = ConnectionTracker::new();
     let stop_flag = Arc::new(AtomicBool::new(false));
-    let stop_clone = Arc::clone(&stop_flag);
 
-    std::thread::spawn(move || {
-        while !stop_clone.load(Ordering::Relaxed) {
-            match listener.accept() {
-                Ok((stream, _)) => enqueue_connection(&worker_tx, stream),
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(10));
+    let spawn_accept_loop = |listener: TcpListener,
+                             tracker_clone: ConnectionTracker,
+                             conn_clone: Arc<Mutex<Connection>>,
+                             stop_clone: Arc<AtomicBool>| {
+        std::thread::spawn(move || {
+            while !stop_clone.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        dispatch_connection(&tracker_clone, stream, &conn_clone, None, deadlines);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
                 }
-                Err(_) => break,
             }
-        }
-    });
+        });
+    };
 
-    (addr, stop_flag)
+    spawn_accept_loop(
+        listener_v4,
+        tracker.clone(),
+        Arc::clone(&conn_arc),
+        Arc::clone(&stop_flag),
+    );
+
+    let addr_v6 = if bind_v6 {
+        let listener_v6 = TcpListener::bind("[::1]:0").expect("bind ephemeral v6 port");
+        let resolved = listener_v6.local_addr().expect("resolve v6 addr");
+        listener_v6
+            .set_nonblocking(true)
+            .expect("configure nonblocking v6 listener");
+        spawn_accept_loop(listener_v6, tracker, conn_arc, Arc::clone(&stop_flag));
+        resolved
+    } else {
+        addr_v4
+    };
+
+    (addr_v4, addr_v6, stop_flag)
 }

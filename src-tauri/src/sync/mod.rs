@@ -65,7 +65,9 @@ mod tests {
         get_sync_status, pair_new_device, revoke_device, set_sync_enabled, verify_bearer_token,
     };
     use super::server::{
-        handle_http_request, spawn_ephemeral_test_server, MAX_BODY_BYTES, MAX_SYNC_OPERATIONS,
+        handle_http_request, spawn_deadline_test_server, spawn_dual_test_server,
+        spawn_ephemeral_test_server, ConnectionTracker, BODY_READ_DEADLINE, HEADER_READ_DEADLINE,
+        MAX_BODY_BYTES, MAX_CONCURRENT_CONNECTIONS, MAX_CONNECTIONS_PER_IP, MAX_SYNC_OPERATIONS,
     };
     use crate::db::backup::{create_verified_backup, restore_backup_from_file};
     use crate::db::commands::{
@@ -130,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn tiny_http_server_refuses_when_disabled_and_refuses_wrong_token() {
+    fn http_server_refuses_when_disabled_and_refuses_wrong_token() {
         let conn = Arc::new(Mutex::new(open_in_memory().expect("init db")));
         let token = {
             let guard = conn.lock().unwrap();
@@ -1012,5 +1014,210 @@ mod tests {
         assert_eq!(del_retry.snapshot.buyers.len(), 0);
         assert_eq!(del_retry.snapshot.products.len(), 0);
         assert_eq!(del_retry.snapshot.expenses.len(), 0);
+    }
+
+    #[test]
+    fn connection_tracker_enforces_64_global_and_4_per_ip_caps() {
+        assert_eq!(MAX_CONCURRENT_CONNECTIONS, 64);
+        assert_eq!(MAX_CONNECTIONS_PER_IP, 4);
+        assert_eq!(HEADER_READ_DEADLINE, std::time::Duration::from_secs(5));
+        assert_eq!(BODY_READ_DEADLINE, std::time::Duration::from_secs(15));
+
+        let tracker = ConnectionTracker::new();
+        let mut guards = Vec::new();
+
+        // Fill 16 distinct IPs x 4 connections = 64 total
+        for ip_last in 1..=16u8 {
+            let ip = std::net::IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, ip_last));
+            for _ in 0..4 {
+                guards.push(
+                    tracker
+                        .try_acquire(ip)
+                        .expect("slot within 4/IP and 64 global cap"),
+                );
+            }
+            // 5th connection from same IP must be refused
+            assert!(tracker.try_acquire(ip).is_none());
+        }
+        assert_eq!(tracker.active_total(), 64);
+
+        // 65th connection even from a fresh IP must be refused
+        let extra_ip = std::net::IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 99));
+        assert!(tracker.try_acquire(extra_ip).is_none());
+
+        // Dropping one guard frees both total and that IP's slot
+        guards.pop();
+        assert_eq!(tracker.active_total(), 63);
+        assert!(tracker.try_acquire(extra_ip).is_some());
+    }
+
+    #[test]
+    fn four_silent_connections_hit_per_ip_cap_and_ping_returns_200_quickly() {
+        let conn = Arc::new(Mutex::new(open_in_memory().expect("init db")));
+        let token = {
+            let guard = conn.lock().unwrap();
+            set_sync_enabled(&guard, true).unwrap();
+            pair_new_device(&guard, "Valid Phone").unwrap().token
+        };
+        let (addr_v4, addr_v6, stop_flag) = spawn_dual_test_server(Arc::clone(&conn));
+
+        // Open 4 completely silent connections from 127.0.0.1 (0 bytes sent)
+        let mut silent_clients = Vec::new();
+        for _ in 0..4 {
+            let stream = TcpStream::connect(addr_v4).expect("connect silent client");
+            silent_clients.push(stream);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+
+        // 5th connection from the same IP (127.0.0.1) is capped at 4 per IP -> 503
+        let (fifth_status, _) = http_call(
+            addr_v4,
+            &format!(
+                "GET /v1/ping HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        assert_eq!(fifth_status, 503);
+
+        // A valid GET /v1/ping from another peer IP (::1) must return 200 quickly
+        let start = std::time::Instant::now();
+        let (ping_status, ping_body) = http_call(
+            addr_v6,
+            &format!(
+                "GET /v1/ping HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        assert_eq!(ping_status, 200);
+        assert!(ping_body.contains("\"ok\":true"));
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "GET /v1/ping took too long: {:?}",
+            start.elapsed()
+        );
+
+        drop(silent_clients);
+        stop_flag.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn four_trickled_header_connections_do_not_block_ping() {
+        let conn = Arc::new(Mutex::new(open_in_memory().expect("init db")));
+        let token = {
+            let guard = conn.lock().unwrap();
+            set_sync_enabled(&guard, true).unwrap();
+            pair_new_device(&guard, "Ping Phone").unwrap().token
+        };
+        let (addr_v4, addr_v6, stop_flag) = spawn_dual_test_server(Arc::clone(&conn));
+
+        // Spawn 4 clients trickling 1 header byte every 40ms with no CRLF termination
+        let stop_trickle = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut trickle_handles = Vec::new();
+        for _ in 0..4 {
+            let stop_c = Arc::clone(&stop_trickle);
+            trickle_handles.push(std::thread::spawn(move || {
+                if let Ok(mut s) = TcpStream::connect(addr_v4) {
+                    let bytes = b"POST /v1/sync HTTP/1.1\r\nHost: slow-client";
+                    for &b in bytes {
+                        if stop_c.load(Ordering::Relaxed) || s.write_all(&[b]).is_err() {
+                            break;
+                        }
+                        let _ = s.flush();
+                        std::thread::sleep(std::time::Duration::from_millis(40));
+                    }
+                    while !stop_c.load(Ordering::Relaxed) {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                }
+            }));
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(80));
+
+        // Valid GET /v1/ping on another peer IP returns 200 immediately despite trickling sockets
+        let start = std::time::Instant::now();
+        let (ping_status, ping_body) = http_call(
+            addr_v6,
+            &format!(
+                "GET /v1/ping HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        assert_eq!(ping_status, 200);
+        assert!(ping_body.contains("\"ok\":true"));
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "GET /v1/ping took too long: {:?}",
+            start.elapsed()
+        );
+
+        stop_trickle.store(true, Ordering::Relaxed);
+        stop_flag.store(true, Ordering::Relaxed);
+        for h in trickle_handles {
+            let _ = h.join();
+        }
+    }
+
+    #[test]
+    fn total_header_and_body_deadlines_reject_slowloris_trickle() {
+        let conn = Arc::new(Mutex::new(open_in_memory().expect("init db")));
+        let token = {
+            let guard = conn.lock().unwrap();
+            set_sync_enabled(&guard, true).unwrap();
+            pair_new_device(&guard, "Deadline Phone").unwrap().token
+        };
+        let (addr, stop_flag) = spawn_deadline_test_server(
+            Arc::clone(&conn),
+            std::time::Duration::from_millis(200),
+            std::time::Duration::from_millis(200),
+        );
+
+        // 1. Trickled headers: 1 byte every 35ms (well below 200ms per-read!) must fail at total 200ms header deadline
+        let mut hdr_stream = TcpStream::connect(addr).expect("connect hdr trickle");
+        hdr_stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .ok();
+        let mut hdr_writer = hdr_stream.try_clone().unwrap();
+        let hdr_handle = std::thread::spawn(move || {
+            for &b in b"GET /v1/ping HTTP/1.1\r\nHost: slow\r\n\r\n" {
+                if hdr_writer.write_all(&[b]).is_err() || hdr_writer.flush().is_err() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(35));
+            }
+        });
+        let mut hdr_resp = String::new();
+        let _ = hdr_stream.read_to_string(&mut hdr_resp);
+        let _ = hdr_handle.join();
+        assert!(
+            hdr_resp.starts_with("HTTP/1.1 408"),
+            "expected 408 on trickled headers exceeding total deadline, got: {hdr_resp}"
+        );
+
+        // 2. Trickled body: complete headers, then trickle 1 body byte every 35ms -> 408 at total 200ms body deadline
+        let mut body_stream = TcpStream::connect(addr).expect("connect body trickle");
+        body_stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .ok();
+        let valid_headers = format!(
+            "POST /v1/sync HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Length: 500\r\nConnection: close\r\n\r\n"
+        );
+        body_stream.write_all(valid_headers.as_bytes()).unwrap();
+        body_stream.flush().unwrap();
+        let mut body_writer = body_stream.try_clone().unwrap();
+        let body_handle = std::thread::spawn(move || {
+            for _ in 0..20 {
+                if body_writer.write_all(b"{").is_err() || body_writer.flush().is_err() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(35));
+            }
+        });
+        let mut body_resp = String::new();
+        let _ = body_stream.read_to_string(&mut body_resp);
+        let _ = body_handle.join();
+        assert!(
+            body_resp.starts_with("HTTP/1.1 408"),
+            "expected 408 on trickled body exceeding total deadline, got: {body_resp}"
+        );
+
+        stop_flag.store(true, Ordering::Relaxed);
     }
 }
