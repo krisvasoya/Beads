@@ -48,9 +48,10 @@ export function computeDashboardFromSnapshot(
     totalJamaPaise += Math.trunc(inv.paidAmount);
     totalBakiPaise += Math.trunc(inv.remainingAmount);
 
-    if (inv.remainingAmount === 0) {
+    if (inv.paidAmount > 0) {
       paidBillsCount += 1;
-    } else {
+    }
+    if (inv.remainingAmount > 0) {
       pendingBillsCount += 1;
     }
 

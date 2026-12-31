@@ -1,5 +1,8 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const secureMemory = new Map<string, string>();
 vi.mock('expo-secure-store', () => ({
@@ -50,31 +53,54 @@ import {
 } from '../src/services/syncClient';
 import type { SyncSnapshot } from '../src/types/sync';
 
-function createNodeSqliteAdapter(): SqlDatabase {
-  const raw = new DatabaseSync(':memory:');
-  return {
+function createNodeSqliteAdapter(): { db: SqlDatabase; cleanup: () => void } {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shayona_mobile_test_'));
+  const dbPath = path.join(tempDir, 'test.db');
+  const raw = new DatabaseSync(dbPath);
+  raw.exec('PRAGMA foreign_keys = ON;');
+
+  const wrapConn = (conn: DatabaseSync) => ({
     execAsync: async (sql: string) => {
-      raw.exec(sql);
+      conn.exec(sql);
     },
     runAsync: async (sql: string, params: SqlBindValue[] = []) => {
-      raw.prepare(sql).run(...params);
+      conn.prepare(sql).run(...params);
     },
     getAllAsync: async <T>(sql: string, params: SqlBindValue[] = []) => {
-      return raw.prepare(sql).all(...params) as T[];
+      return conn.prepare(sql).all(...params) as T[];
     },
     getFirstAsync: async <T>(sql: string, params: SqlBindValue[] = []) => {
-      const row = raw.prepare(sql).get(...params);
+      const row = conn.prepare(sql).get(...params);
       return (row as T | undefined) ?? null;
     },
-    withTransactionAsync: async (task: () => Promise<void>) => {
-      raw.exec('BEGIN IMMEDIATE');
+  });
+
+  const db: SqlDatabase = {
+    ...wrapConn(raw),
+    // Matches expo-sqlite's withExclusiveTransactionAsync: opens a SEPARATE
+    // SQLite connection for the transaction so queries mistakenly sent to the
+    // outer connection run outside the transaction and do NOT roll back.
+    withTransactionAsync: async (task) => {
+      const txConn = new DatabaseSync(dbPath);
+      txConn.exec('PRAGMA foreign_keys = ON;');
+      txConn.exec('BEGIN');
       try {
-        await task();
-        raw.exec('COMMIT');
+        await task(wrapConn(txConn));
+        txConn.exec('COMMIT');
       } catch (err) {
-        raw.exec('ROLLBACK');
+        txConn.exec('ROLLBACK');
         throw err;
+      } finally {
+        txConn.close();
       }
+    },
+  };
+
+  return {
+    db,
+    cleanup: () => {
+      raw.close();
+      fs.rmSync(tempDir, { recursive: true, force: true });
     },
   };
 }
@@ -230,13 +256,27 @@ function makeSampleSnapshot(): SyncSnapshot {
   };
 }
 
+const cleanups: Array<() => void> = [];
+
+function openTestDb(): SqlDatabase {
+  const { db, cleanup } = createNodeSqliteAdapter();
+  cleanups.push(cleanup);
+  return db;
+}
+
 describe('Phase 2 Mobile Companion — Snapshot Sync, SQLite Totals & Error Handling', () => {
   beforeEach(() => {
     secureMemory.clear();
   });
 
-  it('stores snapshot atomically in SQLite and matches desktop integer-paise totals exactly', async () => {
-    const db = createNodeSqliteAdapter();
+  afterEach(() => {
+    while (cleanups.length > 0) {
+      cleanups.pop()?.();
+    }
+  });
+
+  it('stores snapshot atomically in SQLite and matches desktop integer-paise totals & paid/pending counts (including part-paid bills)', async () => {
+    const db = openTestDb();
     await initializeDatabase(db);
 
     const snapshot = makeSampleSnapshot();
@@ -245,12 +285,14 @@ describe('Phase 2 Mobile Companion — Snapshot Sync, SQLite Totals & Error Hand
     const expected = computeDashboardFromSnapshot(snapshot);
     const actual = await getDashboardSummary(db);
 
+    // inv-1 is part-paid (paid=5000000 > 0 AND remaining=3270300 > 0) -> counted in BOTH Paid Bills and Pending Bills
+    // inv-2 is fully paid (paid=1500000 > 0 AND remaining=0) -> counted in Paid Bills only
     expect(actual.totalBilledPaise).toBe(9770300);
     expect(actual.totalJamaPaise).toBe(6500000);
     expect(actual.totalBakiPaise).toBe(3270300);
     expect(actual.totalExpensesPaise).toBe(125050);
     expect(actual.totalInvoicesCount).toBe(2);
-    expect(actual.paidBillsCount).toBe(1);
+    expect(actual.paidBillsCount).toBe(2);
     expect(actual.pendingBillsCount).toBe(1);
     expect(actual).toEqual(expected);
 
@@ -311,7 +353,7 @@ describe('Phase 2 Mobile Companion — Snapshot Sync, SQLite Totals & Error Hand
   });
 
   it('rolls back failed snapshot import without corrupting existing offline data', async () => {
-    const db = createNodeSqliteAdapter();
+    const db = openTestDb();
     await initializeDatabase(db);
     const valid = makeSampleSnapshot();
     await replaceSnapshotInTransaction(db, valid);
@@ -334,14 +376,18 @@ describe('Phase 2 Mobile Companion — Snapshot Sync, SQLite Totals & Error Hand
 
     await expect(replaceSnapshotInTransaction(db, broken)).rejects.toThrow();
 
-    // Original snapshot must still be intact after rollback
+    // Original snapshot (invoices, items, AND payments) must still be completely intact after rollback
     const summary = await getDashboardSummary(db);
     expect(summary.totalBilledPaise).toBe(9770300);
     expect(summary.totalInvoicesCount).toBe(2);
+    expect(summary.recentPayments).toHaveLength(2);
+    const inv1Detail = await getInvoiceDetail(db, 'inv-1');
+    expect(inv1Detail?.items).toHaveLength(2);
+    expect(inv1Detail?.payments).toHaveLength(1);
   });
 
   it('validates pairing QR, isolates token in SecureStore, and clears state on unpair', async () => {
-    const db = createNodeSqliteAdapter();
+    const db = openTestDb();
     await initializeDatabase(db);
     await replaceSnapshotInTransaction(db, makeSampleSnapshot());
 

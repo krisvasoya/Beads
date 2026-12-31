@@ -15,7 +15,7 @@ import type {
   SnapshotProductRow,
   SyncSnapshot,
 } from '../types/sync';
-import type { SqlDatabase } from './driver';
+import type { SqlDatabase, SqlExecutor } from './driver';
 
 export interface InvoiceFilterOptions {
   search?: string;
@@ -23,7 +23,7 @@ export interface InvoiceFilterOptions {
   paymentStatus?: 'ALL' | 'PAID' | 'BAKI';
 }
 
-export async function getAppMeta(db: SqlDatabase, key: string): Promise<string | null> {
+export async function getAppMeta(db: SqlExecutor, key: string): Promise<string | null> {
   const row = await db.getFirstAsync<{ value: string }>(
     'SELECT value FROM app_meta WHERE key = ?',
     [key],
@@ -31,7 +31,7 @@ export async function getAppMeta(db: SqlDatabase, key: string): Promise<string |
   return row?.value ?? null;
 }
 
-export async function setAppMeta(db: SqlDatabase, key: string, value: string): Promise<void> {
+export async function setAppMeta(db: SqlExecutor, key: string, value: string): Promise<void> {
   await db.runAsync(
     `INSERT INTO app_meta (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -39,11 +39,11 @@ export async function setAppMeta(db: SqlDatabase, key: string, value: string): P
   );
 }
 
-export async function deleteAppMeta(db: SqlDatabase, key: string): Promise<void> {
+export async function deleteAppMeta(db: SqlExecutor, key: string): Promise<void> {
   await db.runAsync('DELETE FROM app_meta WHERE key = ?', [key]);
 }
 
-async function clearBusinessTables(db: SqlDatabase): Promise<void> {
+async function clearBusinessTables(db: SqlExecutor): Promise<void> {
   await db.runAsync('DELETE FROM payments');
   await db.runAsync('DELETE FROM invoice_items');
   await db.runAsync('DELETE FROM invoices');
@@ -56,17 +56,18 @@ async function clearBusinessTables(db: SqlDatabase): Promise<void> {
 
 /**
  * Replaces the full cached snapshot in ONE atomic SQLite transaction.
+ * All statements run exclusively on `txn` (the transaction connection).
  * Money columns remain integer paise matching desktop `shayona.db`.
  */
 export async function replaceSnapshotInTransaction(
   db: SqlDatabase,
   snapshot: SyncSnapshot,
 ): Promise<void> {
-  await db.withTransactionAsync(async () => {
-    await clearBusinessTables(db);
+  await db.withTransactionAsync(async (txn) => {
+    await clearBusinessTables(txn);
 
     const p = snapshot.profile;
-    await db.runAsync(
+    await txn.runAsync(
       `INSERT INTO shop_profile (id, name, email, phone, shop_name, address, language, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
@@ -83,7 +84,7 @@ export async function replaceSnapshotInTransaction(
     );
 
     for (const c of snapshot.customers) {
-      await db.runAsync(
+      await txn.runAsync(
         `INSERT INTO customers (id, name, phone, address, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
         [c.id, c.name, c.phone ?? null, c.address ?? null, c.createdAt, c.updatedAt],
@@ -91,7 +92,7 @@ export async function replaceSnapshotInTransaction(
     }
 
     for (const b of snapshot.buyers) {
-      await db.runAsync(
+      await txn.runAsync(
         `INSERT INTO buyers (id, name, phone, address, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
         [b.id, b.name, b.phone ?? null, b.address ?? null, b.createdAt, b.updatedAt],
@@ -99,7 +100,7 @@ export async function replaceSnapshotInTransaction(
     }
 
     for (const prod of snapshot.products) {
-      await db.runAsync(
+      await txn.runAsync(
         `INSERT INTO products (id, name, unit, selling_rate, description, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [
@@ -115,7 +116,7 @@ export async function replaceSnapshotInTransaction(
     }
 
     for (const inv of snapshot.invoices) {
-      await db.runAsync(
+      await txn.runAsync(
         `INSERT INTO invoices (
           id, invoice_number, party_type, party_id, invoice_date,
           total_amount, paid_amount, remaining_amount, notes, created_at, updated_at
@@ -137,7 +138,7 @@ export async function replaceSnapshotInTransaction(
     }
 
     for (const item of snapshot.invoiceItems) {
-      await db.runAsync(
+      await txn.runAsync(
         `INSERT INTO invoice_items (id, invoice_id, item_name, quantity, rate, amount, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [
@@ -153,7 +154,7 @@ export async function replaceSnapshotInTransaction(
     }
 
     for (const pay of snapshot.payments) {
-      await db.runAsync(
+      await txn.runAsync(
         `INSERT INTO payments (id, invoice_id, amount, payment_date, notes, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [
@@ -169,21 +170,21 @@ export async function replaceSnapshotInTransaction(
     }
 
     for (const exp of snapshot.expenses) {
-      await db.runAsync(
+      await txn.runAsync(
         `INSERT INTO expenses (id, expense_date, amount, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?)`,
         [exp.id, exp.expenseDate, Math.trunc(exp.amount), exp.createdAt, exp.updatedAt],
       );
     }
 
-    await setAppMeta(db, 'snapshot_generated_at', snapshot.generatedAt);
+    await setAppMeta(txn, 'snapshot_generated_at', snapshot.generatedAt);
   });
 }
 
 export async function clearBusinessSnapshot(db: SqlDatabase): Promise<void> {
-  await db.withTransactionAsync(async () => {
-    await clearBusinessTables(db);
-    await deleteAppMeta(db, 'snapshot_generated_at');
+  await db.withTransactionAsync(async (txn) => {
+    await clearBusinessTables(txn);
+    await deleteAppMeta(txn, 'snapshot_generated_at');
   });
 }
 
@@ -683,7 +684,7 @@ export async function getDashboardSummary(
        COALESCE(SUM(paid_amount), 0) AS total_jama,
        COALESCE(SUM(remaining_amount), 0) AS total_baki,
        COUNT(*) AS total_count,
-       COALESCE(SUM(CASE WHEN remaining_amount = 0 THEN 1 ELSE 0 END), 0) AS paid_count,
+       COALESCE(SUM(CASE WHEN paid_amount > 0 THEN 1 ELSE 0 END), 0) AS paid_count,
        COALESCE(SUM(CASE WHEN remaining_amount > 0 THEN 1 ELSE 0 END), 0) AS pending_count
      FROM invoices
      WHERE ${invClauses.join(' AND ')}`,
