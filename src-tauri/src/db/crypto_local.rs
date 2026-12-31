@@ -1,6 +1,6 @@
-/// Pure-Rust standard SHA-256, HMAC-SHA256, and PBKDF2-HMAC-SHA256
-/// for local PIN/password hashing and backup integrity checksums.
-/// Zero external network/crate dependencies.
+//! Pure-Rust standard SHA-256, HMAC-SHA256, and PBKDF2-HMAC-SHA256
+//! for local PIN/password hashing and backup integrity checksums.
+//! Zero external network/crate dependencies.
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -30,11 +30,12 @@ pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     }
     buf.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in buf.chunks_exact(64) {
+    let (chunks, _) = buf.as_chunks::<64>();
+    for chunk in chunks {
         let mut w = [0u32; 64];
-        for i in 0..16 {
-            let j = i * 4;
-            w[i] = u32::from_be_bytes([chunk[j], chunk[j + 1], chunk[j + 2], chunk[j + 3]]);
+        let (quads, _) = chunk.as_chunks::<4>();
+        for (word, quad) in w.iter_mut().take(16).zip(quads.iter()) {
+            *word = u32::from_be_bytes(*quad);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
