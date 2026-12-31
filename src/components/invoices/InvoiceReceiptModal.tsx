@@ -1,0 +1,136 @@
+import { CheckCircle2, Plus, Printer, X } from 'lucide-react';
+import { formatCurrency } from '@/domain/currency';
+import { useLanguage } from '@/localization';
+import { InvoiceDetailRecord, ShopProfile } from '@/types/billing';
+import { PrintableInvoiceSheet } from './PrintableInvoiceSheet';
+
+interface InvoiceReceiptModalProps {
+  invoice: InvoiceDetailRecord | null;
+  profile: ShopProfile | null;
+  onPrint: () => void;
+  onNewBill: () => void;
+  onClose: () => void;
+}
+
+export function InvoiceReceiptModal({
+  invoice,
+  profile,
+  onPrint,
+  onNewBill,
+  onClose,
+}: InvoiceReceiptModalProps) {
+  const { t } = useLanguage();
+
+  if (!invoice) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="receipt-modal-title"
+    >
+      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] shadow-2xl">
+        {/* Modal Header (hidden in print via #app-shell-root) */}
+        <div className="flex items-center justify-between border-b border-[var(--shayona-border)] px-6 py-4">
+          <div className="flex items-center gap-3">
+            <h2 id="receipt-modal-title" className="text-lg font-bold">
+              {t.receipt.modalTitle} — #{invoice.invoiceNumber}
+            </h2>
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--shayona-jama-border)] bg-[var(--shayona-jama-bg)] px-2.5 py-0.5 text-xs font-semibold text-[var(--shayona-jama)]">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {t.receipt.savedLocallyBadge}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-[var(--shayona-text-secondary)] hover:bg-[var(--shayona-surface-subtle)]"
+            aria-label={t.receipt.closeBtn}
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-5 bg-[var(--shayona-bg)]">
+          {/* Internal Counter Summary (on-screen only, never printed) */}
+          <div className="rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-4">
+            <div className="text-xs font-semibold uppercase tracking-wider text-[var(--shayona-text-secondary)] mb-2.5">
+              {t.receipt.internalSummary}
+            </div>
+            <div className="grid grid-cols-3 gap-4">
+              <div>
+                <div className="text-xs text-[var(--shayona-text-secondary)]">
+                  {t.billing.grandTotal}
+                </div>
+                <div className="text-base font-bold tabular-nums">
+                  {formatCurrency(invoice.totalAmount)}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs text-[var(--shayona-jama)]">{t.receipt.paidJama}</div>
+                <div className="text-base font-bold text-[var(--shayona-jama)] tabular-nums">
+                  {formatCurrency(invoice.paidAmount)}
+                </div>
+              </div>
+              <div>
+                <div
+                  className={`text-xs ${
+                    invoice.remainingAmount > 0
+                      ? 'text-[var(--shayona-baki)]'
+                      : 'text-[var(--shayona-jama)]'
+                  }`}
+                >
+                  {t.receipt.remainingBaki}
+                </div>
+                <div
+                  className={`text-base font-bold tabular-nums ${
+                    invoice.remainingAmount > 0
+                      ? 'text-[var(--shayona-baki)]'
+                      : 'text-[var(--shayona-jama)]'
+                  }`}
+                >
+                  {formatCurrency(invoice.remainingAmount)}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Clean A4 Invoice Preview */}
+          <div className="overflow-x-auto">
+            <PrintableInvoiceSheet invoice={invoice} profile={profile} />
+          </div>
+        </div>
+
+        {/* Modal Footer (hidden in print) */}
+        <div className="flex items-center justify-end gap-3 border-t border-[var(--shayona-border)] px-6 py-4 bg-[var(--shayona-surface)]">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-[var(--shayona-border)] px-4 py-2 text-sm font-medium hover:bg-[var(--shayona-surface-subtle)]"
+          >
+            {t.receipt.closeBtn}
+          </button>
+          <button
+            type="button"
+            onClick={onNewBill}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] px-4 py-2 text-sm font-semibold hover:opacity-90"
+          >
+            <Plus className="h-4 w-4" />
+            {t.receipt.newBillBtn}
+          </button>
+          <button
+            type="button"
+            onClick={onPrint}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--shayona-accent)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+          >
+            <Printer className="h-4 w-4" />
+            {t.receipt.printBillBtn}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

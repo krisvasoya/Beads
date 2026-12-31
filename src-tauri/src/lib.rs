@@ -1,4 +1,7 @@
+pub mod db;
+
 use serde::Serialize;
+use tauri::Manager;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -28,7 +31,39 @@ fn get_app_runtime_info() -> AppRuntimeInfo {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_app_runtime_info])
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_local_data_dir()
+                .map_err(|e| format!("Failed to resolve app local data directory: {e}"))?;
+            let db_path = data_dir.join("shayona.db");
+            let conn = db::open_and_initialize(&db_path)?;
+            app.manage(db::DbState {
+                conn: std::sync::Mutex::new(conn),
+                db_path,
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_app_runtime_info,
+            db::commands::db_get_status,
+            db::commands::db_get_profile,
+            db::commands::db_update_profile,
+            db::commands::db_list_customers,
+            db::commands::db_get_customer_detail,
+            db::commands::db_create_customer,
+            db::commands::db_update_customer,
+            db::commands::db_delete_customer,
+            db::commands::db_list_products,
+            db::commands::db_create_product,
+            db::commands::db_update_product,
+            db::commands::db_delete_product,
+            db::commands::db_get_next_invoice_number,
+            db::commands::db_create_invoice,
+            db::commands::db_get_invoice_detail,
+            db::commands::db_get_preference,
+            db::commands::db_set_preference,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Shayona Desktop");
 }

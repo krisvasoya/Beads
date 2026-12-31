@@ -1,33 +1,50 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --shayona-primary: #1e293b;
+  --shayona-primary-hover: #334155;
   --shayona-accent: #2563eb;
+  --shayona-accent-soft: #eff6ff;
   --shayona-jama: #059669;
+  --shayona-jama-bg: #ecfdf5;
+  --shayona-jama-border: #a7f3d0;
   --shayona-baki: #dc2626;
+  --shayona-baki-bg: #fef2f2;
+  --shayona-baki-border: #fecaca;
   --shayona-expense: #d97706;
+  --shayona-expense-bg: #fffbeb;
   --shayona-bg: #f8fafc;
   --shayona-surface: #ffffff;
   --shayona-surface-subtle: #f1f5f9;
+  --shayona-input: #ffffff;
   --shayona-text: #0f172a;
   --shayona-text-secondary: #475569;
+  --shayona-text-muted: #94a3b8;
   --shayona-border: #e2e8f0;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --shayona-primary: #4f8cff;
-    --shayona-accent: #4f8cff;
-    --shayona-jama: #35d08a;
-    --shayona-baki: #ff626b;
-    --shayona-expense: #f3b94b;
-    --shayona-bg: #0b1220;
-    --shayona-surface: #151f33;
-    --shayona-surface-subtle: #1c2940;
-    --shayona-text: #f5f7fb;
-    --shayona-text-secondary: #aeb9ca;
-    --shayona-border: #33435c;
-  }
+.dark {
+  --shayona-primary: #4f8cff;
+  --shayona-primary-hover: #3d73d9;
+  --shayona-accent: #4f8cff;
+  --shayona-accent-soft: #1e3a68;
+  --shayona-jama: #35d08a;
+  --shayona-jama-bg: #123d30;
+  --shayona-jama-border: #35d08a;
+  --shayona-baki: #ff626b;
+  --shayona-baki-bg: #4a2027;
+  --shayona-baki-border: #ff626b;
+  --shayona-expense: #f3b94b;
+  --shayona-expense-bg: #493718;
+  --shayona-bg: #0b1220;
+  --shayona-surface: #151f33;
+  --shayona-surface-subtle: #1c2940;
+  --shayona-input: #202d44;
+  --shayona-text: #f5f7fb;
+  --shayona-text-secondary: #aeb9ca;
+  --shayona-text-muted: #7f8ca1;
+  --shayona-border: #33435c;
 }
 
 html,
@@ -40,10 +57,64 @@ body,
   font-family:
     'Inter',
     'Nirmala UI',
+    'Shruti',
     'Noto Sans Gujarati',
     'Segoe UI',
     system-ui,
     -apple-system,
     sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Dedicated A4 Print Isolation */
+#shayona-print-root {
+  display: none;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #app-shell-root {
+    display: none !important;
+  }
+
+  #shayona-print-root {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .print-invoice-sheet {
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+
+  .print-invoice-table thead {
+    display: table-header-group;
+  }
+
+  .print-invoice-table tr,
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 }
