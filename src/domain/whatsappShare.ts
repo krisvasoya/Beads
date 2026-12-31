@@ -26,12 +26,40 @@ export function formatWhatsAppPhoneDigits(rawPhone: string | null | undefined): 
 }
 
 /**
- * Builds the direct WhatsApp chat URL for a party WITHOUT prefilled text,
- * so the shop owner can immediately paste (Ctrl+V) the generated PDF invoice file.
+ * Builds the direct WhatsApp chat URL for web fallback WITHOUT prefilled text.
  */
 export function buildWhatsAppChatUrl(rawPhone: string | null | undefined): string {
   const digits = formatWhatsAppPhoneDigits(rawPhone);
   return digits ? `https://wa.me/${digits}` : 'https://wa.me/';
+}
+
+/**
+ * Builds the native Windows WhatsApp Desktop protocol URI (whatsapp://send?phone=...)
+ * so WhatsApp Desktop opens straight to the customer's chat without an intermediate browser tab.
+ */
+export function buildWhatsAppDesktopUri(rawPhone: string | null | undefined): string {
+  const digits = formatWhatsAppPhoneDigits(rawPhone);
+  return digits ? `whatsapp://send?phone=${digits}` : 'whatsapp://';
+}
+
+/**
+ * Optional concise text summary fallback if the user chooses text-only sharing.
+ */
+export function buildWhatsAppInvoiceTextFallback(
+  invoice: InvoiceDetailRecord,
+  profile: ShopProfile | null,
+): string {
+  const model = buildPrintableInvoiceModel(invoice, profile, 'en');
+  return [
+    `*${model.shopName}*`,
+    `Invoice: #${model.invoiceNumber} (${model.formattedDate})`,
+    `Billed To: ${model.partyName}`,
+    ...model.items.map(
+      (item) =>
+        `${item.index}. ${item.description} (${item.quantity} x ${formatCurrency(item.ratePaise)}) = ${formatCurrency(item.amountPaise)}`,
+    ),
+    `*TOTAL: ${formatCurrency(model.grandTotalPaise)}*`,
+  ].join('\n');
 }
 
 /**

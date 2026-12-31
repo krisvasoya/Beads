@@ -36,33 +36,54 @@ pub fn validate_whatsapp_url(url: &str) -> Result<(), String> {
     if url.chars().any(|c| c == '\r' || c == '\n' || c == '\0') {
         return Err("WhatsApp share URL contains invalid control characters.".to_string());
     }
-    if !(url.starts_with("https://wa.me/") || url.starts_with("https://api.whatsapp.com/send?")) {
-        return Err("Only official https://wa.me/ links are permitted.".to_string());
+    if !(url.starts_with("https://wa.me/")
+        || url.starts_with("https://api.whatsapp.com/send?")
+        || url.starts_with("whatsapp://"))
+    {
+        return Err("Only official WhatsApp links are permitted.".to_string());
     }
     Ok(())
 }
 
 #[tauri::command]
-fn open_whatsapp_url(url: String) -> Result<(), String> {
+fn open_whatsapp_url(url: String, fallback_url: Option<String>) -> Result<(), String> {
     validate_whatsapp_url(&url)?;
+    if let Some(ref fb) = fallback_url {
+        validate_whatsapp_url(fb)?;
+    }
 
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                "Start-Process -FilePath $env:SHAYONA_WA_URL",
-            ])
-            .env("SHAYONA_WA_URL", &url)
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("Failed to open WhatsApp: {e}"))?;
+        let run_launch = |target: &str| -> Result<(), String> {
+            let status = std::process::Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    "Start-Process -FilePath $env:SHAYONA_WA_URL",
+                ])
+                .env("SHAYONA_WA_URL", target)
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map_err(|e| format!("Failed to launch WhatsApp: {e}"))?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err("Could not launch URL handler.".to_string())
+            }
+        };
+
+        if run_launch(&url).is_err() {
+            if let Some(fb) = fallback_url {
+                run_launch(&fb)?;
+            } else {
+                return Err("Failed to open WhatsApp on this Windows PC.".to_string());
+            }
+        }
         Ok(())
     }
 
@@ -105,6 +126,16 @@ fn reveal_invoice_pdf(pdf_path: String) -> Result<(), String> {
     pdf_export::reveal_invoice_pdf_impl(&pdf_path)
 }
 
+#[tauri::command]
+fn open_invoice_pdf(pdf_path: String) -> Result<(), String> {
+    pdf_export::open_invoice_pdf_impl(&pdf_path)
+}
+
+#[tauri::command]
+fn copy_invoice_pdf_to_clipboard(pdf_path: String) -> Result<(), String> {
+    pdf_export::copy_invoice_pdf_to_clipboard_impl(&pdf_path)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -133,6 +164,8 @@ pub fn run() {
             open_whatsapp_url,
             export_invoice_html_to_pdf,
             reveal_invoice_pdf,
+            open_invoice_pdf,
+            copy_invoice_pdf_to_clipboard,
             db::commands::db_get_status,
             db::commands::db_get_profile,
             db::commands::db_update_profile,
@@ -201,6 +234,7 @@ mod tests {
     fn validate_whatsapp_url_allows_only_official_https_links() {
         assert!(validate_whatsapp_url("https://wa.me/919898967433?text=Hello%20Bill").is_ok());
         assert!(validate_whatsapp_url("https://wa.me/?text=Hello").is_ok());
+        assert!(validate_whatsapp_url("whatsapp://send?phone=919898967433").is_ok());
         assert!(validate_whatsapp_url("http://wa.me/919898967433").is_err());
         assert!(validate_whatsapp_url("file:///C:/Windows/System32/calc.exe").is_err());
         assert!(validate_whatsapp_url("https://example.com/?x=1").is_err());

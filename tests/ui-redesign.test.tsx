@@ -364,6 +364,8 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
     await waitFor(() => {
       expect(openSpy).toHaveBeenCalledWith('https://wa.me/', '_blank', 'noopener,noreferrer');
     });
+    const waHelperClose = await screen.findByRole('button', { name: /Close WhatsApp helper/i });
+    fireEvent.click(waHelperClose);
     const closeBtns = within(receiptDialog).getAllByRole('button', { name: /^Close$/i });
     fireEvent.click(closeBtns[closeBtns.length - 1]!);
 
@@ -381,6 +383,10 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
         'noopener,noreferrer',
       );
     });
+    expect(
+      await screen.findByText(/Send Invoice PDF on WhatsApp — #INV-0001/i),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Close WhatsApp helper/i }));
 
     openSpy.mockClear();
     fireEvent.click(screen.getByRole('button', { name: '#INV-0001' }));
@@ -393,6 +399,10 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
         'noopener,noreferrer',
       );
     });
+    expect(
+      await screen.findByText(/Send Invoice PDF on WhatsApp — #INV-0001/i),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Close WhatsApp helper/i }));
 
     openSpy.mockRestore();
   });

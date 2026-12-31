@@ -2,9 +2,14 @@ import { useState } from 'react';
 import { CheckCircle2, MessageCircle, Plus, Printer, X } from 'lucide-react';
 import { formatCurrency } from '@/domain/currency';
 import { useLanguage } from '@/localization';
-import { revealSavedInvoicePdf, shareInvoiceOnWhatsApp } from '@/services/whatsapp.service';
+import {
+  revealSavedInvoicePdf,
+  shareInvoiceOnWhatsApp,
+  WhatsAppPdfShareResult,
+} from '@/services/whatsapp.service';
 import { InvoiceDetailRecord, ShopProfile } from '@/types/billing';
 import { PrintableInvoiceSheet } from './PrintableInvoiceSheet';
+import { WhatsAppPdfShareModal } from './WhatsAppPdfShareModal';
 
 interface InvoiceReceiptModalProps {
   invoice: InvoiceDetailRecord | null;
@@ -23,6 +28,8 @@ export function InvoiceReceiptModal({
 }: InvoiceReceiptModalProps) {
   const { t } = useLanguage();
   const [waBusy, setWaBusy] = useState(false);
+  const [waShareResult, setWaShareResult] = useState<WhatsAppPdfShareResult | null>(null);
+  const [waModalOpen, setWaModalOpen] = useState(false);
   const [waStatus, setWaStatus] = useState<{
     kind: 'ok' | 'err';
     text: string;
@@ -37,6 +44,8 @@ export function InvoiceReceiptModal({
     setWaStatus(null);
     try {
       const res = await shareInvoiceOnWhatsApp(invoice, profile);
+      setWaShareResult(res);
+      setWaModalOpen(true);
       setWaStatus({
         kind: 'ok',
         text: t.receipt.whatsappOpenedNote,
@@ -198,6 +207,14 @@ export function InvoiceReceiptModal({
           </div>
         </div>
       </div>
+
+      <WhatsAppPdfShareModal
+        open={waModalOpen}
+        invoice={invoice}
+        profile={profile}
+        shareResult={waShareResult}
+        onClose={() => setWaModalOpen(false)}
+      />
     </div>
   );
 }

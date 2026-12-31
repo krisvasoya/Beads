@@ -150,6 +150,28 @@ fn copy_file_to_windows_clipboard(_pdf_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_existing_export_pdf(pdf_path: &str) -> Result<PathBuf, String> {
+    let candidate = Path::new(pdf_path);
+    let export_dir = resolve_invoices_export_dir();
+
+    let canon_dir = fs::canonicalize(&export_dir)
+        .map_err(|_| "Invoice export directory does not exist.".to_string())?;
+    let canon_file = fs::canonicalize(candidate)
+        .map_err(|_| "Invoice PDF file could not be found.".to_string())?;
+
+    if !canon_file.starts_with(&canon_dir)
+        || canon_file
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| !e.eq_ignore_ascii_case("pdf"))
+            .unwrap_or(true)
+    {
+        return Err("Access denied: path must point to a PDF inside Shayona Invoices.".to_string());
+    }
+
+    Ok(canon_file)
+}
+
 pub fn export_invoice_html_to_pdf_impl(
     invoice_number: &str,
     party_name: &str,
@@ -226,23 +248,7 @@ pub fn export_invoice_html_to_pdf_impl(
 }
 
 pub fn reveal_invoice_pdf_impl(pdf_path: &str) -> Result<(), String> {
-    let candidate = Path::new(pdf_path);
-    let export_dir = resolve_invoices_export_dir();
-
-    let canon_dir = fs::canonicalize(&export_dir)
-        .map_err(|_| "Invoice export directory does not exist.".to_string())?;
-    let canon_file = fs::canonicalize(candidate)
-        .map_err(|_| "Invoice PDF file could not be found.".to_string())?;
-
-    if !canon_file.starts_with(&canon_dir)
-        || canon_file
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| !e.eq_ignore_ascii_case("pdf"))
-            .unwrap_or(true)
-    {
-        return Err("Access denied: path must point to a PDF inside Shayona Invoices.".to_string());
-    }
+    let canon_file = validate_existing_export_pdf(pdf_path)?;
 
     #[cfg(target_os = "windows")]
     {
@@ -259,6 +265,45 @@ pub fn reveal_invoice_pdf_impl(pdf_path: &str) -> Result<(), String> {
         let _ = canon_file;
         Ok(())
     }
+}
+
+pub fn open_invoice_pdf_impl(pdf_path: &str) -> Result<(), String> {
+    let canon_file = validate_existing_export_pdf(pdf_path)?;
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let path_str = canon_file
+            .to_str()
+            .ok_or_else(|| "Invalid non-UTF8 PDF path.".to_string())?;
+
+        std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Start-Process -FilePath $env:SHAYONA_OPEN_PDF",
+            ])
+            .env("SHAYONA_OPEN_PDF", path_str)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to open PDF: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = canon_file;
+        Ok(())
+    }
+}
+
+pub fn copy_invoice_pdf_to_clipboard_impl(pdf_path: &str) -> Result<(), String> {
+    let canon_file = validate_existing_export_pdf(pdf_path)?;
+    copy_file_to_windows_clipboard(&canon_file)
 }
 
 #[cfg(test)]

@@ -16,10 +16,15 @@ import { formatPhoneDisplay } from '@/domain/phone';
 import { useInvoiceDetail, useInvoices } from '@/features/billing/hooks';
 import { useLanguage } from '@/localization';
 import { dbService } from '@/services/db.service';
-import { revealSavedInvoicePdf, shareInvoiceOnWhatsApp } from '@/services/whatsapp.service';
+import {
+  revealSavedInvoicePdf,
+  shareInvoiceOnWhatsApp,
+  WhatsAppPdfShareResult,
+} from '@/services/whatsapp.service';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { InvoiceDetailRecord, ShopProfile } from '@/types/billing';
 import { RecordPaymentModal } from '@/components/invoices/RecordPaymentModal';
+import { WhatsAppPdfShareModal } from '@/components/invoices/WhatsAppPdfShareModal';
 import { Card } from '@/components/ui/Card';
 import { DateRangePicker } from '@/components/ui/DatePicker';
 import { Dropdown } from '@/components/ui/Dropdown';
@@ -45,6 +50,8 @@ export function InvoicesPage({ onPrintInvoice, profile = null }: InvoicesPagePro
   const [endDate, setEndDate] = useState('');
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [sharingInvoiceId, setSharingInvoiceId] = useState<string | null>(null);
+  const [waModalInvoice, setWaModalInvoice] = useState<InvoiceDetailRecord | null>(null);
+  const [waModalResult, setWaModalResult] = useState<WhatsAppPdfShareResult | null>(null);
   const [shareFeedback, setShareFeedback] = useState<{
     kind: 'ok' | 'err';
     text: string;
@@ -62,6 +69,8 @@ export function InvoicesPage({ onPrintInvoice, profile = null }: InvoicesPagePro
           ? await dbService.getInvoiceDetail(activeUserId, invoiceOrId)
           : invoiceOrId;
       const res = await shareInvoiceOnWhatsApp(detail, profile);
+      setWaModalInvoice(detail);
+      setWaModalResult(res);
       setShareFeedback({
         kind: 'ok',
         text: t.invoices.whatsappOpenedNote,
@@ -387,6 +396,17 @@ export function InvoicesPage({ onPrintInvoice, profile = null }: InvoicesPagePro
                 onClose={() => setShowPaymentModal(false)}
               />
             )}
+
+            <WhatsAppPdfShareModal
+              open={Boolean(waModalInvoice && waModalResult)}
+              invoice={waModalInvoice}
+              profile={profile}
+              shareResult={waModalResult}
+              onClose={() => {
+                setWaModalInvoice(null);
+                setWaModalResult(null);
+              }}
+            />
           </>
         )}
       </div>
@@ -637,6 +657,17 @@ export function InvoicesPage({ onPrintInvoice, profile = null }: InvoicesPagePro
           </table>
         </div>
       )}
+
+      <WhatsAppPdfShareModal
+        open={Boolean(waModalInvoice && waModalResult)}
+        invoice={waModalInvoice}
+        profile={profile}
+        shareResult={waModalResult}
+        onClose={() => {
+          setWaModalInvoice(null);
+          setWaModalResult(null);
+        }}
+      />
     </div>
   );
 }
