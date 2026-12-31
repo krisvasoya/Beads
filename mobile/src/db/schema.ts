@@ -99,6 +99,22 @@ CREATE TABLE IF NOT EXISTS expenses (
 );
 
 CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses (expense_date DESC);
+
+CREATE TABLE IF NOT EXISTS sync_outbox (
+  id TEXT PRIMARY KEY NOT NULL,
+  entity TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete')),
+  entity_id TEXT NOT NULL,
+  base_updated_at TEXT,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'CONFLICT', 'REJECTED')),
+  error_message TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_outbox_status ON sync_outbox (status, created_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_entity ON sync_outbox (entity, entity_id);
 `;
 
 export async function initializeDatabase(db: SqlDatabase): Promise<void> {

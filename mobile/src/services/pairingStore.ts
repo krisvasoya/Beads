@@ -91,6 +91,25 @@ export async function clearPairingConfig(db: SqlDatabase): Promise<void> {
   await deleteAppMeta(db, PAIRING_CONFIG_META_KEY);
 }
 
+/**
+ * Removes pairing token and server address cleanly without ever discarding
+ * unsynced local records or `sync_outbox` entries.
+ */
+export async function unpairPreservingPendingChanges(db: SqlDatabase): Promise<{
+  preservedOutboxCount: number;
+}> {
+  const { getOutboxCounts } = await import('../db/offlineMutations');
+  const { clearBusinessSnapshot } = await import('../db/snapshotStore');
+  await clearPairingToken();
+  await clearPairingConfig(db);
+  const counts = await getOutboxCounts(db);
+  const totalUnsynced = counts.pending + counts.attention;
+  if (totalUnsynced === 0) {
+    await clearBusinessSnapshot(db);
+  }
+  return { preservedOutboxCount: totalUnsynced };
+}
+
 export async function loadLanguagePreference(db: SqlDatabase): Promise<AppLanguage> {
   const val = await getAppMeta(db, LANGUAGE_META_KEY);
   return val === 'gu' ? 'gu' : 'en';

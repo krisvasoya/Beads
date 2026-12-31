@@ -1,17 +1,18 @@
-import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
-import { Card, EmptyState, StatusBadge } from '../components/UiPrimitives';
+import { Card, EmptyState, FilterChip, StatusBadge } from '../components/UiPrimitives';
 import { formatCurrency } from '../domain/currency';
-import { formatDisplayDate } from '../domain/dateUtils';
+import { formatDisplayDate, formatLocalDate } from '../domain/dateUtils';
 import type { MobileTranslation } from '../localization/translations';
 import type { ShayonaPalette } from '../theme/tokens';
-import type { InvoiceDetailData } from '../types/sync';
+import type { InvoiceDetailData, RecordOfflinePaymentInput } from '../types/sync';
 
 interface InvoiceDetailScreenProps {
   detail: InvoiceDetailData;
   onBack: () => void;
+  onRecordPayment: (input: RecordOfflinePaymentInput) => Promise<void>;
   palette: ShayonaPalette;
   t: MobileTranslation;
 }
@@ -19,10 +20,43 @@ interface InvoiceDetailScreenProps {
 export function InvoiceDetailScreen({
   detail,
   onBack,
+  onRecordPayment,
   palette,
   t,
 }: InvoiceDetailScreenProps) {
   const { invoice, items, payments } = detail;
+  const [payFormOpen, setPayFormOpen] = useState(false);
+  const [amountText, setAmountText] = useState('');
+  const [paymentDate, setPaymentDate] = useState(() => formatLocalDate(new Date()));
+  const [payNotes, setPayNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const handleSavePayment = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    const parsed = Number.parseFloat(amountText);
+    const amountPaise = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) : 0;
+
+    setSaving(true);
+    try {
+      await onRecordPayment({
+        invoiceId: invoice.id,
+        amount: amountPaise,
+        paymentDate,
+        notes: payNotes,
+      });
+      setPayFormOpen(false);
+      setAmountText('');
+      setPayNotes('');
+      setSuccessMsg(t.invoices.paymentSaved);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to record payment.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <ScrollView
@@ -30,16 +64,111 @@ export function InvoiceDetailScreen({
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}
     >
-      <Pressable
-        onPress={onBack}
-        style={[
-          styles.backBtn,
-          { backgroundColor: palette.surface, borderColor: palette.border },
-        ]}
-      >
-        <Ionicons name="arrow-back" size={16} color={palette.text} />
-        <Text style={[styles.backText, { color: palette.text }]}>{t.common.back}</Text>
-      </Pressable>
+      <View style={styles.topActionRow}>
+        <Pressable
+          onPress={onBack}
+          style={[
+            styles.backBtn,
+            { backgroundColor: palette.surface, borderColor: palette.border },
+          ]}
+        >
+          <Ionicons name="arrow-back" size={16} color={palette.text} />
+          <Text style={[styles.backText, { color: palette.text }]}>{t.common.back}</Text>
+        </Pressable>
+
+        {invoice.remainingAmount > 0 ? (
+          <Pressable
+            onPress={() => {
+              setPayFormOpen((v) => !v);
+              setErrorMsg(null);
+              if (!amountText) {
+                setAmountText((invoice.remainingAmount / 100).toFixed(2));
+              }
+            }}
+            style={[styles.payTriggerBtn, { backgroundColor: palette.primary }]}
+          >
+            <Ionicons name="cash-outline" size={16} color="#ffffff" />
+            <Text style={styles.payTriggerText}>{t.invoices.recordPaymentBtn}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {successMsg ? (
+        <Card
+          palette={palette}
+          style={{ backgroundColor: palette.jamaBg, borderColor: palette.jamaBorder }}
+        >
+          <Text style={{ color: palette.jama, fontSize: 13, fontWeight: '600' }}>
+            {successMsg}
+          </Text>
+        </Card>
+      ) : null}
+
+      {payFormOpen && invoice.remainingAmount > 0 ? (
+        <Card palette={palette} style={styles.payFormCard}>
+          <Text style={[styles.sectionTitle, { color: palette.text }]}>
+            {t.invoices.recordPaymentBtn}
+          </Text>
+          {errorMsg ? (
+            <Text style={{ color: palette.baki, fontSize: 12, fontWeight: '600' }}>
+              {errorMsg}
+            </Text>
+          ) : null}
+          <Text style={[styles.formLbl, { color: palette.textSecondary }]}>
+            {t.invoices.payAmountLabel}
+          </Text>
+          <TextInput
+            value={amountText}
+            onChangeText={setAmountText}
+            keyboardType="decimal-pad"
+            placeholder="0.00"
+            placeholderTextColor={palette.textMuted}
+            style={[
+              styles.input,
+              { backgroundColor: palette.input, borderColor: palette.border, color: palette.text },
+            ]}
+          />
+          <FilterChip
+            label={`${t.invoices.payFullBakiBtn} (${formatCurrency(invoice.remainingAmount)})`}
+            active={false}
+            onPress={() => setAmountText((invoice.remainingAmount / 100).toFixed(2))}
+            palette={palette}
+          />
+          <Text style={[styles.formLbl, { color: palette.textSecondary }]}>
+            {t.invoices.payDateLabel}
+          </Text>
+          <TextInput
+            value={paymentDate}
+            onChangeText={setPaymentDate}
+            placeholder="YYYY-MM-DD"
+            placeholderTextColor={palette.textMuted}
+            style={[
+              styles.input,
+              { backgroundColor: palette.input, borderColor: palette.border, color: palette.text },
+            ]}
+          />
+          <TextInput
+            value={payNotes}
+            onChangeText={setPayNotes}
+            placeholder={t.invoices.payNotesLabel}
+            placeholderTextColor={palette.textMuted}
+            style={[
+              styles.input,
+              { backgroundColor: palette.input, borderColor: palette.border, color: palette.text },
+            ]}
+          />
+          <Pressable
+            onPress={() => void handleSavePayment()}
+            disabled={saving}
+            style={[
+              styles.savePayBtn,
+              { backgroundColor: palette.primary, opacity: saving ? 0.7 : 1 },
+            ]}
+          >
+            <Text style={styles.payTriggerText}>{t.invoices.savePaymentBtn}</Text>
+          </Pressable>
+        </Card>
+      ) : null}
 
       <Card palette={palette} style={styles.headerCard}>
         <View style={styles.topRow}>
@@ -169,10 +298,10 @@ export function InvoiceDetailScreen({
 const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { padding: 14, gap: 12, paddingBottom: 28 },
+  topActionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   backBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 12,
@@ -180,6 +309,31 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   backText: { fontSize: 13, fontWeight: '600' },
+  payTriggerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 6,
+  },
+  payTriggerText: { color: '#ffffff', fontSize: 13, fontWeight: '700' },
+  payFormCard: { gap: 8 },
+  formLbl: { fontSize: 12, fontWeight: '600' },
+  input: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    fontSize: 14,
+  },
+  savePayBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    paddingVertical: 11,
+    marginTop: 4,
+  },
   headerCard: { gap: 12 },
   topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   titleBlock: { flex: 1, gap: 4 },

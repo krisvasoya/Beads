@@ -14,9 +14,27 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { openMobileDatabase, type SqlDatabase } from './src/db/driver';
+import {
+  applySyncResponseAtomically,
+  createExpenseOffline,
+  createInvoiceOffline,
+  createPartyOffline,
+  createProductOffline,
+  deleteExpenseOffline,
+  deletePartyOffline,
+  deleteProductOffline,
+  dismissOutboxEntry,
+  getOutboxCounts,
+  listOutboxEntries,
+  preparePendingSyncOperations,
+  recordPaymentOffline,
+  retryOutboxEntry,
+  updateExpenseOffline,
+  updatePartyOffline,
+  updateProductOffline,
+} from './src/db/offlineMutations';
 import { initializeDatabase } from './src/db/schema';
 import {
-  clearBusinessSnapshot,
   getDashboardSummary,
   getInvoiceDetail,
   getPartyDetail,
@@ -25,7 +43,6 @@ import {
   listInvoices,
   listParties,
   listProducts,
-  replaceSnapshotInTransaction,
 } from './src/db/snapshotStore';
 import { getDateRangeForPreset, type DateFilterPreset } from './src/domain/dateUtils';
 import { getTranslations } from './src/localization/translations';
@@ -33,13 +50,12 @@ import { DashboardScreen } from './src/screens/DashboardScreen';
 import { ExpensesScreen } from './src/screens/ExpensesScreen';
 import { InvoiceDetailScreen } from './src/screens/InvoiceDetailScreen';
 import { InvoicesScreen } from './src/screens/InvoicesScreen';
+import { NewBillScreen } from './src/screens/NewBillScreen';
 import { PartiesScreen } from './src/screens/PartiesScreen';
 import { PartyDetailScreen } from './src/screens/PartyDetailScreen';
 import { ProductsScreen } from './src/screens/ProductsScreen';
 import { formatSyncErrorText, SyncScreen } from './src/screens/SyncScreen';
 import {
-  clearPairingConfig,
-  clearPairingToken,
   loadLanguagePreference,
   loadPairingConfig,
   loadPairingToken,
@@ -49,18 +65,25 @@ import {
   savePairingConfig,
   savePairingToken,
   saveThemePreference,
+  unpairPreservingPendingChanges,
   type AppLanguage,
   type ThemeMode,
 } from './src/services/pairingStore';
-import { fetchReadOnlySnapshot, pingDesktop, SyncClientError } from './src/services/syncClient';
+import { pingDesktop, SyncClientError, syncWithDesktop } from './src/services/syncClient';
 import { DARK_PALETTE, LIGHT_PALETTE } from './src/theme/tokens';
 import type {
+  CreateOfflineInvoiceInput,
   DashboardSummaryData,
+  ExpenseFormInput,
   InvoiceDetailData,
   InvoiceListRow,
+  OutboxEntryRow,
   PartyDetailData,
+  PartyFormInput,
   PartySummaryRow,
   PartyType,
+  ProductFormInput,
+  RecordOfflinePaymentInput,
   ShopProfileRow,
   SnapshotExpenseRow,
   SnapshotProductRow,
@@ -69,6 +92,7 @@ import type {
 
 type MainTab =
   | 'dashboard'
+  | 'newBill'
   | 'invoices'
   | 'customers'
   | 'buyers'
@@ -78,6 +102,7 @@ type MainTab =
 
 const TAB_ITEMS: { key: MainTab; icon: keyof typeof Ionicons.glyphMap }[] = [
   { key: 'dashboard', icon: 'grid-outline' },
+  { key: 'newBill', icon: 'add-circle-outline' },
   { key: 'invoices', icon: 'document-text-outline' },
   { key: 'customers', icon: 'people-outline' },
   { key: 'buyers', icon: 'business-outline' },
@@ -96,11 +121,13 @@ function MainApp() {
   const [activeTab, setActiveTab] = useState<MainTab>('dashboard');
   const [dataRevision, setDataRevision] = useState(0);
 
-  // Pairing & sync state
+  // Pairing, outbox & sync state
   const [pairing, setPairing] = useState<StoredPairingConfig | null>(null);
   const [hasToken, setHasToken] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [checkingPing, setCheckingPing] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [attentionEntries, setAttentionEntries] = useState<OutboxEntryRow[]>([]);
   const [syncBanner, setSyncBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null,
   );
@@ -146,17 +173,29 @@ function MainApp() {
     ) => {
       setSyncing(true);
       try {
-        const snapshot = await fetchReadOnlySnapshot(cfg.ip, cfg.port, token);
-        await replaceSnapshotInTransaction(database, snapshot);
+        const operations = await preparePendingSyncOperations(database);
+        const response = await syncWithDesktop(cfg.ip, cfg.port, token, operations);
+        const { attentionCount } = await applySyncResponseAtomically(
+          database,
+          response,
+          cfg.prefix,
+        );
         const updatedConfig: StoredPairingConfig = {
           ...cfg,
-          shopName: snapshot.profile.shopName || cfg.shopName,
-          lastSyncAt: snapshot.generatedAt,
+          shopName: response.snapshot.profile.shopName || cfg.shopName,
+          lastSyncAt: response.snapshot.generatedAt,
         };
         await savePairingConfig(database, updatedConfig);
         setPairing(updatedConfig);
         setDataRevision((r) => r + 1);
-        setSyncBanner({ type: 'success', text: currentT.sync.syncSuccess });
+        if (attentionCount > 0) {
+          setSyncBanner({
+            type: 'error',
+            text: `${currentT.sync.needsAttentionTitle}: ${attentionCount}`,
+          });
+        } else {
+          setSyncBanner({ type: 'success', text: currentT.sync.syncSuccess });
+        }
       } catch (err) {
         if (!silentOnError) {
           const message =
@@ -212,14 +251,25 @@ function MainApp() {
     };
   }, [performSyncWithCreds]);
 
-  // Reload visible SQLite queries whenever snapshot or filters change
+  // Reload SQLite views + outbox counts whenever snapshot, local mutations, or filters change
   useEffect(() => {
     if (!db) return;
     let active = true;
     (async () => {
       const dashRange = getDateRangeForPreset(dashPreset);
       const expRange = getDateRangeForPreset(expensePreset);
-      const [prof, dash, invRows, custRows, buyRows, prodRows, expRows] = await Promise.all([
+      const [
+        prof,
+        dash,
+        invRows,
+        custRows,
+        buyRows,
+        prodRows,
+        expRows,
+        counts,
+        conflicts,
+        rejections,
+      ] = await Promise.all([
         getShopProfile(db),
         getDashboardSummary(db, dashRange.startDate, dashRange.endDate),
         listInvoices(db, {
@@ -231,6 +281,9 @@ function MainApp() {
         listParties(db, 'BUYER', buyerSearch),
         listProducts(db, productSearch),
         listExpenses(db, expRange.startDate, expRange.endDate),
+        getOutboxCounts(db),
+        listOutboxEntries(db, 'CONFLICT'),
+        listOutboxEntries(db, 'REJECTED'),
       ]);
       if (!active) return;
       setProfile(prof);
@@ -240,6 +293,8 @@ function MainApp() {
       setBuyers(buyRows);
       setProducts(prodRows);
       setExpenses(expRows);
+      setPendingCount(counts.pending);
+      setAttentionEntries([...conflicts, ...rejections]);
     })();
     return () => {
       active = false;
@@ -273,6 +328,8 @@ function MainApp() {
     return () => sub.remove();
   }, [selectedInvoice, selectedParty]);
 
+  const bumpRefresh = () => setDataRevision((r) => r + 1);
+
   const handleOpenInvoice = async (invoiceId: string) => {
     if (!db) return;
     const detail = await getInvoiceDetail(db, invoiceId);
@@ -287,6 +344,88 @@ function MainApp() {
     if (detail) {
       setSelectedParty(detail);
     }
+  };
+
+  const handleCreateParty = async (partyType: PartyType, input: PartyFormInput) => {
+    if (!db) return;
+    await createPartyOffline(db, partyType, input);
+    bumpRefresh();
+  };
+
+  const handleUpdateParty = async (partyType: PartyType, partyId: string, input: PartyFormInput) => {
+    if (!db) return;
+    await updatePartyOffline(db, partyType, partyId, input);
+    const refreshed = await getPartyDetail(db, partyType, partyId);
+    setSelectedParty(refreshed);
+    bumpRefresh();
+  };
+
+  const handleDeleteParty = async (partyType: PartyType, partyId: string) => {
+    if (!db) return;
+    await deletePartyOffline(db, partyType, partyId);
+    setSelectedParty(null);
+    bumpRefresh();
+  };
+
+  const handleCreateProduct = async (input: ProductFormInput) => {
+    if (!db) return;
+    await createProductOffline(db, input);
+    bumpRefresh();
+  };
+
+  const handleUpdateProduct = async (productId: string, input: ProductFormInput) => {
+    if (!db) return;
+    await updateProductOffline(db, productId, input);
+    bumpRefresh();
+  };
+
+  const handleDeleteProduct = async (productId: string) => {
+    if (!db) return;
+    await deleteProductOffline(db, productId);
+    bumpRefresh();
+  };
+
+  const handleCreateExpense = async (input: ExpenseFormInput) => {
+    if (!db) return;
+    await createExpenseOffline(db, input);
+    bumpRefresh();
+  };
+
+  const handleUpdateExpense = async (expenseId: string, input: ExpenseFormInput) => {
+    if (!db) return;
+    await updateExpenseOffline(db, expenseId, input);
+    bumpRefresh();
+  };
+
+  const handleDeleteExpense = async (expenseId: string) => {
+    if (!db) return;
+    await deleteExpenseOffline(db, expenseId);
+    bumpRefresh();
+  };
+
+  const handleSaveOfflineBill = async (input: CreateOfflineInvoiceInput) => {
+    if (!db || !pairing) {
+      throw new Error(t.billing.pairRequiredMsg);
+    }
+    const created = await createInvoiceOffline(db, pairing.prefix, input);
+    bumpRefresh();
+    setActiveTab('invoices');
+    setSelectedInvoice(created);
+  };
+
+  const handleRecordOfflinePayment = async (input: RecordOfflinePaymentInput) => {
+    if (!db) return;
+    const updated = await recordPaymentOffline(db, input);
+    setSelectedInvoice(updated);
+    if (selectedParty) {
+      const refreshedParty = await getPartyDetail(
+        db,
+        selectedParty.party.partyType,
+        selectedParty.party.id,
+      );
+      setSelectedParty(refreshedParty);
+    }
+    bumpRefresh();
   };
 
   const handleLanguageChange = async (next: AppLanguage) => {
@@ -359,21 +498,35 @@ function MainApp() {
     }
   };
 
+  const handleRetryOutbox = async (outboxId: string) => {
+    if (!db) return;
+    await retryOutboxEntry(db, outboxId);
+    bumpRefresh();
+  };
+
+  const handleDismissOutbox = async (outboxId: string) => {
+    if (!db) return;
+    await dismissOutboxEntry(db, outboxId);
+    bumpRefresh();
+  };
+
   const handleUnpair = async () => {
-    await clearPairingToken();
-    if (db) {
-      await clearPairingConfig(db);
-      await clearBusinessSnapshot(db);
-    }
+    if (!db) return;
+    const { preservedOutboxCount } = await unpairPreservingPendingChanges(db);
     setPairing(null);
     setHasToken(false);
     setSelectedInvoice(null);
     setSelectedParty(null);
-    setSyncBanner(null);
-    setDataRevision((r) => r + 1);
+    setSyncBanner(
+      preservedOutboxCount > 0
+        ? { type: 'error', text: `${t.sync.pendingUnpairPreserved} (${preservedOutboxCount})` }
+        : null,
+    );
+    bumpRefresh();
   };
 
   const shopTitle = profile?.shopName || pairing?.shopName || t.appName;
+  const totalOutboxBadge = pendingCount + attentionEntries.length;
 
   if (booting) {
     return (
@@ -399,7 +552,8 @@ function MainApp() {
             {shopTitle}
           </Text>
           <Text style={[styles.headerSub, { color: palette.primary }]} numberOfLines={1}>
-            {t.readOnlyBadge}
+            {t.offlineBadge}
+            {totalOutboxBadge > 0 ? ` · ${totalOutboxBadge}` : ''}
           </Text>
         </View>
 
@@ -439,15 +593,39 @@ function MainApp() {
             style={[
               styles.headerIconBtn,
               {
-                backgroundColor: pairing && hasToken ? palette.accentSoft : palette.warningBg,
-                borderColor: pairing && hasToken ? palette.primary : palette.warning,
+                backgroundColor:
+                  attentionEntries.length > 0
+                    ? palette.bakiBg
+                    : pairing && hasToken
+                      ? palette.accentSoft
+                      : palette.warningBg,
+                borderColor:
+                  attentionEntries.length > 0
+                    ? palette.baki
+                    : pairing && hasToken
+                      ? palette.primary
+                      : palette.warning,
               },
             ]}
           >
             <Ionicons
-              name={syncing ? 'sync' : pairing && hasToken ? 'wifi-outline' : 'qr-code-outline'}
+              name={
+                attentionEntries.length > 0
+                  ? 'alert-circle-outline'
+                  : syncing
+                    ? 'sync'
+                    : pairing && hasToken
+                      ? 'wifi-outline'
+                      : 'qr-code-outline'
+              }
               size={16}
-              color={pairing && hasToken ? palette.accentText : palette.warning}
+              color={
+                attentionEntries.length > 0
+                  ? palette.baki
+                  : pairing && hasToken
+                    ? palette.accentText
+                    : palette.warning
+              }
             />
           </Pressable>
         </View>
@@ -459,6 +637,7 @@ function MainApp() {
           <InvoiceDetailScreen
             detail={selectedInvoice}
             onBack={() => setSelectedInvoice(null)}
+            onRecordPayment={handleRecordOfflinePayment}
             palette={palette}
             t={t}
           />
@@ -467,6 +646,8 @@ function MainApp() {
             detail={selectedParty}
             onBack={() => setSelectedParty(null)}
             onOpenInvoice={(id) => void handleOpenInvoice(id)}
+            onUpdateParty={handleUpdateParty}
+            onDeleteParty={handleDeleteParty}
             palette={palette}
             t={t}
           />
@@ -478,6 +659,17 @@ function MainApp() {
             lastSyncAt={pairing?.lastSyncAt ?? null}
             isPaired={Boolean(pairing && hasToken)}
             onOpenInvoice={(id) => void handleOpenInvoice(id)}
+            onOpenSync={() => setActiveTab('sync')}
+            palette={palette}
+            t={t}
+          />
+        ) : activeTab === 'newBill' ? (
+          <NewBillScreen
+            prefix={pairing?.prefix ?? null}
+            customers={customers}
+            buyers={buyers}
+            products={products}
+            onSaveBill={handleSaveOfflineBill}
             onOpenSync={() => setActiveTab('sync')}
             palette={palette}
             t={t}
@@ -502,6 +694,7 @@ function MainApp() {
             search={customerSearch}
             onSearchChange={setCustomerSearch}
             onSelectParty={(id) => void handleOpenParty('CUSTOMER', id)}
+            onCreateParty={handleCreateParty}
             palette={palette}
             t={t}
           />
@@ -512,6 +705,7 @@ function MainApp() {
             search={buyerSearch}
             onSearchChange={setBuyerSearch}
             onSelectParty={(id) => void handleOpenParty('BUYER', id)}
+            onCreateParty={handleCreateParty}
             palette={palette}
             t={t}
           />
@@ -520,6 +714,9 @@ function MainApp() {
             products={products}
             search={productSearch}
             onSearchChange={setProductSearch}
+            onCreateProduct={handleCreateProduct}
+            onUpdateProduct={handleUpdateProduct}
+            onDeleteProduct={handleDeleteProduct}
             palette={palette}
             t={t}
           />
@@ -528,6 +725,9 @@ function MainApp() {
             expenses={expenses}
             preset={expensePreset}
             onPresetChange={setExpensePreset}
+            onCreateExpense={handleCreateExpense}
+            onUpdateExpense={handleUpdateExpense}
+            onDeleteExpense={handleDeleteExpense}
             palette={palette}
             t={t}
           />
@@ -537,6 +737,8 @@ function MainApp() {
             hasToken={hasToken}
             syncing={syncing}
             checkingPing={checkingPing}
+            pendingCount={pendingCount}
+            attentionEntries={attentionEntries}
             statusMessage={syncBanner}
             language={language}
             themeMode={themeMode}
@@ -545,6 +747,8 @@ function MainApp() {
             onPairQrRaw={handlePairQrRaw}
             onSyncNow={handleSyncNow}
             onTestPing={handleTestPing}
+            onRetryOutbox={handleRetryOutbox}
+            onDismissOutbox={handleDismissOutbox}
             onUnpair={handleUnpair}
             palette={palette}
             t={t}
@@ -552,7 +756,7 @@ function MainApp() {
         )}
       </View>
 
-      {/* Bottom tab bar across all 7 screens */}
+      {/* Bottom tab bar across all 8 screens */}
       <View
         style={[
           styles.tabBarWrap,
@@ -562,6 +766,7 @@ function MainApp() {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabBar}>
           {TAB_ITEMS.map((item) => {
             const active = !selectedInvoice && !selectedParty && activeTab === item.key;
+            const showDot = item.key === 'sync' && totalOutboxBadge > 0;
             return (
               <Pressable
                 key={item.key}
@@ -575,11 +780,24 @@ function MainApp() {
                   active ? { backgroundColor: palette.accentSoft } : undefined,
                 ]}
               >
-                <Ionicons
-                  name={item.icon}
-                  size={18}
-                  color={active ? palette.accentText : palette.textSecondary}
-                />
+                <View style={styles.tabIconWrap}>
+                  <Ionicons
+                    name={item.icon}
+                    size={18}
+                    color={active ? palette.accentText : palette.textSecondary}
+                  />
+                  {showDot ? (
+                    <View
+                      style={[
+                        styles.tabDot,
+                        {
+                          backgroundColor:
+                            attentionEntries.length > 0 ? palette.baki : palette.expense,
+                        },
+                      ]}
+                    />
+                  ) : null}
+                </View>
                 <Text
                   style={[
                     styles.tabLabel,
@@ -645,6 +863,15 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     minWidth: 74,
     gap: 2,
+  },
+  tabIconWrap: { position: 'relative' },
+  tabDot: {
+    position: 'absolute',
+    top: -1,
+    right: -4,
+    width: 7,
+    height: 7,
+    borderRadius: 99,
   },
   tabLabel: { fontSize: 11, fontWeight: '600' },
 });

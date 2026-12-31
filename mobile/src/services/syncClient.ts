@@ -1,4 +1,4 @@
-import type { PingResponse, SyncResponse, SyncSnapshot } from '../types/sync';
+import type { PingResponse, SyncOperationInput, SyncResponse, SyncSnapshot } from '../types/sync';
 
 export type SyncErrorCode =
   | 'UNREACHABLE'
@@ -122,12 +122,13 @@ export async function pingDesktop(
   return parsed as PingResponse;
 }
 
-export async function fetchReadOnlySnapshot(
+export async function syncWithDesktop(
   ip: string,
   port: number,
   token: string,
+  operations: SyncOperationInput[],
   fetchFn: FetchLike = fetch,
-): Promise<SyncSnapshot> {
+): Promise<SyncResponse> {
   const url = `${buildSyncBaseUrl(ip, port)}/v1/sync`;
   const res = await fetchWithTimeout(
     url,
@@ -137,7 +138,7 @@ export async function fetchReadOnlySnapshot(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ operations: [] }),
+      body: JSON.stringify({ operations }),
     },
     SYNC_TIMEOUT_MS,
     fetchFn,
@@ -157,6 +158,7 @@ export async function fetchReadOnlySnapshot(
 
   const parsed = data as Partial<SyncResponse>;
   if (
+    !Array.isArray(parsed?.results) ||
     !parsed?.snapshot ||
     !parsed.snapshot.profile ||
     !Array.isArray(parsed.snapshot.customers) ||
@@ -170,5 +172,15 @@ export async function fetchReadOnlySnapshot(
     throw new SyncClientError('INVALID_RESPONSE', 'Desktop sync snapshot is missing required data.');
   }
 
-  return parsed.snapshot;
+  return parsed as SyncResponse;
+}
+
+export async function fetchReadOnlySnapshot(
+  ip: string,
+  port: number,
+  token: string,
+  fetchFn: FetchLike = fetch,
+): Promise<SyncSnapshot> {
+  const resp = await syncWithDesktop(ip, port, token, [], fetchFn);
+  return resp.snapshot;
 }

@@ -12,18 +12,20 @@ import {
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 
-import { Card, FilterChip, StatusBadge } from '../components/UiPrimitives';
+import { Card, EmptyState, FilterChip, StatusBadge } from '../components/UiPrimitives';
 import type { MobileTranslation } from '../localization/translations';
 import type { AppLanguage, ThemeMode } from '../services/pairingStore';
 import type { SyncErrorCode } from '../services/syncClient';
 import type { ShayonaPalette } from '../theme/tokens';
-import type { StoredPairingConfig } from '../types/sync';
+import type { OutboxEntryRow, StoredPairingConfig } from '../types/sync';
 
 interface SyncScreenProps {
   pairing: StoredPairingConfig | null;
   hasToken: boolean;
   syncing: boolean;
   checkingPing: boolean;
+  pendingCount: number;
+  attentionEntries: OutboxEntryRow[];
   statusMessage: { type: 'success' | 'error'; text: string } | null;
   language: AppLanguage;
   themeMode: ThemeMode;
@@ -32,6 +34,8 @@ interface SyncScreenProps {
   onPairQrRaw: (rawJson: string) => Promise<void>;
   onSyncNow: () => Promise<void>;
   onTestPing: () => Promise<void>;
+  onRetryOutbox: (outboxId: string) => Promise<void>;
+  onDismissOutbox: (outboxId: string) => Promise<void>;
   onUnpair: () => Promise<void>;
   palette: ShayonaPalette;
   t: MobileTranslation;
@@ -51,6 +55,8 @@ export function SyncScreen({
   hasToken,
   syncing,
   checkingPing,
+  pendingCount,
+  attentionEntries,
   statusMessage,
   language,
   themeMode,
@@ -59,6 +65,8 @@ export function SyncScreen({
   onPairQrRaw,
   onSyncNow,
   onTestPing,
+  onRetryOutbox,
+  onDismissOutbox,
   onUnpair,
   palette,
   t,
@@ -91,10 +99,15 @@ export function SyncScreen({
   };
 
   const confirmUnpair = () => {
-    Alert.alert(t.sync.unpairConfirmTitle, t.sync.unpairConfirmMsg, [
-      { text: t.sync.cancel, style: 'cancel' },
-      { text: t.sync.unpairBtn, style: 'destructive', onPress: () => void onUnpair() },
-    ]);
+    const hasUnsynced = pendingCount + attentionEntries.length > 0;
+    Alert.alert(
+      t.sync.unpairConfirmTitle,
+      hasUnsynced ? t.sync.unpairPendingWarning : t.sync.unpairConfirmMsg,
+      [
+        { text: t.sync.cancel, style: 'cancel' },
+        { text: t.sync.unpairBtn, style: 'destructive', onPress: () => void onUnpair() },
+      ],
+    );
   };
 
   return (
@@ -134,9 +147,18 @@ export function SyncScreen({
             tone={isPaired ? 'jama' : 'baki'}
             palette={palette}
           />
-          {pairing ? (
-            <StatusBadge label={pairing.prefix} tone="neutral" palette={palette} />
-          ) : null}
+          <View style={styles.badgeGroup}>
+            {pendingCount > 0 ? (
+              <StatusBadge
+                label={`${t.sync.pendingCountLabel}: ${pendingCount}`}
+                tone="expense"
+                palette={palette}
+              />
+            ) : null}
+            {pairing ? (
+              <StatusBadge label={pairing.prefix} tone="neutral" palette={palette} />
+            ) : null}
+          </View>
         </View>
 
         {isPaired && pairing ? (
@@ -216,6 +238,64 @@ export function SyncScreen({
           </View>
         ) : null}
       </Card>
+
+      {/* Needs attention (conflicts & rejections are NEVER discarded silently) */}
+      <Text style={[styles.sectionTitle, { color: palette.text }]}>
+        {t.sync.needsAttentionTitle} ({attentionEntries.length})
+      </Text>
+      {attentionEntries.length === 0 ? (
+        <EmptyState
+          icon="checkmark-done-outline"
+          title={t.sync.needsAttentionEmpty}
+          palette={palette}
+        />
+      ) : (
+        attentionEntries.map((entry) => (
+          <Card
+            key={entry.id}
+            palette={palette}
+            style={{ ...styles.card, borderColor: palette.bakiBorder }}
+          >
+            <View style={styles.statusRow}>
+              <Text style={[styles.attentionTitle, { color: palette.text }]}>
+                {entry.entity.toUpperCase()} · {entry.action.toUpperCase()}
+              </Text>
+              <StatusBadge
+                label={entry.status === 'CONFLICT' ? t.sync.conflictBadge : t.sync.rejectedBadge}
+                tone="baki"
+                palette={palette}
+              />
+            </View>
+            <Text style={[styles.attentionErr, { color: palette.baki }]}>
+              {entry.errorMessage ?? 'Sync rejected by desktop.'}
+            </Text>
+            <View style={styles.attentionActions}>
+              <Pressable
+                onPress={() => void onRetryOutbox(entry.id)}
+                style={[
+                  styles.smallBtn,
+                  { backgroundColor: palette.accentSoft, borderColor: palette.primary },
+                ]}
+              >
+                <Text style={[styles.smallBtnText, { color: palette.accentText }]}>
+                  {t.sync.retryBtn}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void onDismissOutbox(entry.id)}
+                style={[
+                  styles.smallBtn,
+                  { backgroundColor: palette.surfaceSubtle, borderColor: palette.border },
+                ]}
+              >
+                <Text style={[styles.smallBtnText, { color: palette.textSecondary }]}>
+                  {t.sync.dismissBtn}
+                </Text>
+              </Pressable>
+            </View>
+          </Card>
+        ))
+      )}
 
       {!isPaired ? (
         <Card palette={palette} style={styles.card}>
@@ -351,7 +431,8 @@ const styles = StyleSheet.create({
   heading: { fontSize: 20, fontWeight: '700' },
   subtitle: { fontSize: 13, lineHeight: 18 },
   card: { gap: 12 },
-  statusRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  statusRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
+  badgeGroup: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   metaList: { gap: 8 },
   metaRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
   metaLbl: { fontSize: 13 },
@@ -385,6 +466,11 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   secondaryBtnText: { fontSize: 14, fontWeight: '600' },
+  attentionTitle: { fontSize: 13, fontWeight: '700' },
+  attentionErr: { fontSize: 12, lineHeight: 17 },
+  attentionActions: { flexDirection: 'row', gap: 8 },
+  smallBtn: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
+  smallBtnText: { fontSize: 12, fontWeight: '700' },
   scannerWrap: { gap: 10 },
   camera: { width: '100%', height: 280, borderRadius: 12, overflow: 'hidden' },
   permissionBox: { gap: 4 },

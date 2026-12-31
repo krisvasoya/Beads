@@ -1,5 +1,30 @@
 export type PartyType = 'CUSTOMER' | 'BUYER';
 
+export type OutboxEntity =
+  | 'customer'
+  | 'buyer'
+  | 'product'
+  | 'expense'
+  | 'invoice'
+  | 'payment';
+
+export type OutboxAction = 'create' | 'update' | 'delete';
+
+export type OutboxStatus = 'PENDING' | 'CONFLICT' | 'REJECTED';
+
+export interface OutboxEntryRow {
+  id: string;
+  entity: OutboxEntity;
+  action: OutboxAction;
+  entityId: string;
+  baseUpdatedAt: string | null;
+  payloadJson: string;
+  status: OutboxStatus;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PairingQrPayload {
   ip: string;
   port: number;
@@ -203,4 +228,46 @@ export interface DashboardSummaryData {
   productsCount: number;
   recentInvoices: InvoiceListRow[];
   recentPayments: RecentPaymentView[];
+}
+
+export interface PartyFormInput {
+  name: string;
+  phone?: string | null;
+  address?: string | null;
+}
+
+export interface ProductFormInput {
+  name: string;
+  unit: string;
+  sellingRate: number;
+  description?: string | null;
+}
+
+export interface ExpenseFormInput {
+  expenseDate: string;
+  amount: number;
+}
+
+export interface OfflineInvoiceItemInput {
+  itemName: string;
+  quantity: number;
+  rate: number;
+}
+
+export interface CreateOfflineInvoiceInput {
+  partyMode: 'EXISTING_CUSTOMER' | 'WALK_IN_CUSTOMER' | 'EXISTING_BUYER';
+  partyId?: string;
+  walkInCustomerName?: string;
+  walkInCustomerPhone?: string;
+  invoiceDate: string;
+  items: OfflineInvoiceItemInput[];
+  paidAmount: number;
+  notes?: string | null;
+}
+
+export interface RecordOfflinePaymentInput {
+  invoiceId: string;
+  amount: number;
+  paymentDate: string;
+  notes?: string | null;
 }

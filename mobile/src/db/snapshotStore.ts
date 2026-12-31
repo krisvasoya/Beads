@@ -55,129 +55,140 @@ async function clearBusinessTables(db: SqlExecutor): Promise<void> {
 }
 
 /**
- * Replaces the full cached snapshot in ONE atomic SQLite transaction.
- * All statements run exclusively on `txn` (the transaction connection).
- * Money columns remain integer paise matching desktop `shayona.db`.
+ * Replaces cached business tables inside an active transaction `txn` (never touches `sync_outbox` or `bill_seq_*`).
+ */
+export async function replaceSnapshotTablesOnExecutor(
+  txn: SqlExecutor,
+  snapshot: SyncSnapshot,
+): Promise<void> {
+  await clearBusinessTables(txn);
+
+  const p = snapshot.profile;
+  await txn.runAsync(
+    `INSERT INTO shop_profile (id, name, email, phone, shop_name, address, language, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      p.id,
+      p.name ?? null,
+      p.email ?? null,
+      p.phone ?? null,
+      p.shopName,
+      p.address ?? null,
+      p.language || 'en',
+      p.createdAt,
+      p.updatedAt,
+    ],
+  );
+
+  for (const c of snapshot.customers) {
+    await txn.runAsync(
+      `INSERT INTO customers (id, name, phone, address, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [c.id, c.name, c.phone ?? null, c.address ?? null, c.createdAt, c.updatedAt],
+    );
+  }
+
+  for (const b of snapshot.buyers) {
+    await txn.runAsync(
+      `INSERT INTO buyers (id, name, phone, address, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [b.id, b.name, b.phone ?? null, b.address ?? null, b.createdAt, b.updatedAt],
+    );
+  }
+
+  for (const prod of snapshot.products) {
+    await txn.runAsync(
+      `INSERT INTO products (id, name, unit, selling_rate, description, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        prod.id,
+        prod.name,
+        prod.unit,
+        Math.trunc(prod.sellingRate),
+        prod.description ?? null,
+        prod.createdAt,
+        prod.updatedAt,
+      ],
+    );
+  }
+
+  for (const inv of snapshot.invoices) {
+    await txn.runAsync(
+      `INSERT INTO invoices (
+        id, invoice_number, party_type, party_id, invoice_date,
+        total_amount, paid_amount, remaining_amount, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        inv.id,
+        inv.invoiceNumber,
+        inv.partyType,
+        inv.partyId,
+        inv.invoiceDate,
+        Math.trunc(inv.totalAmount),
+        Math.trunc(inv.paidAmount),
+        Math.trunc(inv.remainingAmount),
+        inv.notes ?? null,
+        inv.createdAt,
+        inv.updatedAt,
+      ],
+    );
+  }
+
+  for (const item of snapshot.invoiceItems) {
+    await txn.runAsync(
+      `INSERT INTO invoice_items (id, invoice_id, item_name, quantity, rate, amount, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        item.id,
+        item.invoiceId,
+        item.itemName,
+        item.quantity,
+        Math.trunc(item.rate),
+        Math.trunc(item.amount),
+        item.createdAt,
+      ],
+    );
+  }
+
+  for (const pay of snapshot.payments) {
+    await txn.runAsync(
+      `INSERT INTO payments (id, invoice_id, amount, payment_date, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        pay.id,
+        pay.invoiceId,
+        Math.trunc(pay.amount),
+        pay.paymentDate,
+        pay.notes ?? null,
+        pay.createdAt,
+        pay.updatedAt,
+      ],
+    );
+  }
+
+  for (const exp of snapshot.expenses) {
+    await txn.runAsync(
+      `INSERT INTO expenses (id, expense_date, amount, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [exp.id, exp.expenseDate, Math.trunc(exp.amount), exp.createdAt, exp.updatedAt],
+    );
+  }
+
+  await setAppMeta(txn, 'snapshot_generated_at', snapshot.generatedAt);
+}
+
+/**
+ * Replaces the full cached snapshot in ONE atomic SQLite transaction, preserving
+ * and reapplying any pending outbox operations so offline changes are never lost.
  */
 export async function replaceSnapshotInTransaction(
   db: SqlDatabase,
   snapshot: SyncSnapshot,
 ): Promise<void> {
+  const { reapplyPendingOutboxOnExecutor } = await import('./offlineMutations');
   await db.withTransactionAsync(async (txn) => {
-    await clearBusinessTables(txn);
-
-    const p = snapshot.profile;
-    await txn.runAsync(
-      `INSERT INTO shop_profile (id, name, email, phone, shop_name, address, language, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        p.id,
-        p.name ?? null,
-        p.email ?? null,
-        p.phone ?? null,
-        p.shopName,
-        p.address ?? null,
-        p.language || 'en',
-        p.createdAt,
-        p.updatedAt,
-      ],
-    );
-
-    for (const c of snapshot.customers) {
-      await txn.runAsync(
-        `INSERT INTO customers (id, name, phone, address, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [c.id, c.name, c.phone ?? null, c.address ?? null, c.createdAt, c.updatedAt],
-      );
-    }
-
-    for (const b of snapshot.buyers) {
-      await txn.runAsync(
-        `INSERT INTO buyers (id, name, phone, address, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [b.id, b.name, b.phone ?? null, b.address ?? null, b.createdAt, b.updatedAt],
-      );
-    }
-
-    for (const prod of snapshot.products) {
-      await txn.runAsync(
-        `INSERT INTO products (id, name, unit, selling_rate, description, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [
-          prod.id,
-          prod.name,
-          prod.unit,
-          Math.trunc(prod.sellingRate),
-          prod.description ?? null,
-          prod.createdAt,
-          prod.updatedAt,
-        ],
-      );
-    }
-
-    for (const inv of snapshot.invoices) {
-      await txn.runAsync(
-        `INSERT INTO invoices (
-          id, invoice_number, party_type, party_id, invoice_date,
-          total_amount, paid_amount, remaining_amount, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          inv.id,
-          inv.invoiceNumber,
-          inv.partyType,
-          inv.partyId,
-          inv.invoiceDate,
-          Math.trunc(inv.totalAmount),
-          Math.trunc(inv.paidAmount),
-          Math.trunc(inv.remainingAmount),
-          inv.notes ?? null,
-          inv.createdAt,
-          inv.updatedAt,
-        ],
-      );
-    }
-
-    for (const item of snapshot.invoiceItems) {
-      await txn.runAsync(
-        `INSERT INTO invoice_items (id, invoice_id, item_name, quantity, rate, amount, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [
-          item.id,
-          item.invoiceId,
-          item.itemName,
-          item.quantity,
-          Math.trunc(item.rate),
-          Math.trunc(item.amount),
-          item.createdAt,
-        ],
-      );
-    }
-
-    for (const pay of snapshot.payments) {
-      await txn.runAsync(
-        `INSERT INTO payments (id, invoice_id, amount, payment_date, notes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [
-          pay.id,
-          pay.invoiceId,
-          Math.trunc(pay.amount),
-          pay.paymentDate,
-          pay.notes ?? null,
-          pay.createdAt,
-          pay.updatedAt,
-        ],
-      );
-    }
-
-    for (const exp of snapshot.expenses) {
-      await txn.runAsync(
-        `INSERT INTO expenses (id, expense_date, amount, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)`,
-        [exp.id, exp.expenseDate, Math.trunc(exp.amount), exp.createdAt, exp.updatedAt],
-      );
-    }
-
-    await setAppMeta(txn, 'snapshot_generated_at', snapshot.generatedAt);
+    await replaceSnapshotTablesOnExecutor(txn, snapshot);
+    await reapplyPendingOutboxOnExecutor(txn);
   });
 }
 

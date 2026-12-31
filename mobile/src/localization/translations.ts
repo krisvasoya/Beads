@@ -2,9 +2,10 @@ import type { AppLanguage } from '../services/pairingStore';
 
 export interface MobileTranslation {
   appName: string;
-  readOnlyBadge: string;
+  offlineBadge: string;
   tabs: {
     dashboard: string;
+    newBill: string;
     invoices: string;
     customers: string;
     buyers: string;
@@ -33,6 +34,12 @@ export interface MobileTranslation {
     light: string;
     dark: string;
     system: string;
+    save: string;
+    cancel: string;
+    edit: string;
+    delete: string;
+    add: string;
+    optional: string;
   };
   dashboard: {
     title: string;
@@ -65,10 +72,52 @@ export interface MobileTranslation {
     qty: string;
     rate: string;
     amount: string;
+    recordPaymentBtn: string;
+    payAmountLabel: string;
+    payFullBakiBtn: string;
+    payDateLabel: string;
+    payNotesLabel: string;
+    savePaymentBtn: string;
+    paymentSaved: string;
+  };
+  billing: {
+    title: string;
+    pairRequiredTitle: string;
+    pairRequiredMsg: string;
+    partyModeLabel: string;
+    existingCustomer: string;
+    walkInCustomer: string;
+    existingBuyer: string;
+    walkInName: string;
+    walkInPhone: string;
+    selectParty: string;
+    invoiceDate: string;
+    itemsTitle: string;
+    pickFromCatalog: string;
+    addRowBtn: string;
+    itemNamePlaceholder: string;
+    qtyLabel: string;
+    rateRupeesLabel: string;
+    grandTotal: string;
+    initialJamaLabel: string;
+    fullPaidBtn: string;
+    zeroPaidBtn: string;
+    remainingBaki: string;
+    notesLabel: string;
+    saveBillBtn: string;
+    savedMsg: string;
   };
   parties: {
     customersTitle: string;
     buyersTitle: string;
+    addCustomer: string;
+    addBuyer: string;
+    editParty: string;
+    nameLabel: string;
+    phoneLabel: string;
+    addressLabel: string;
+    deleteConfirmTitle: string;
+    deleteConfirmMsg: string;
     searchCustomers: string;
     searchBuyers: string;
     ledgerTitle: string;
@@ -82,12 +131,26 @@ export interface MobileTranslation {
   };
   products: {
     title: string;
+    addProduct: string;
+    editProduct: string;
+    nameLabel: string;
+    unitLabel: string;
+    rateLabel: string;
+    descLabel: string;
+    deleteConfirmTitle: string;
+    deleteConfirmMsg: string;
     searchPlaceholder: string;
     rate: string;
     unit: string;
   };
   expenses: {
     title: string;
+    addExpense: string;
+    editExpense: string;
+    dateLabel: string;
+    amountLabel: string;
+    deleteConfirmTitle: string;
+    deleteConfirmMsg: string;
     totalLabel: string;
     empty: string;
   };
@@ -118,6 +181,15 @@ export interface MobileTranslation {
     unpairBtn: string;
     unpairConfirmTitle: string;
     unpairConfirmMsg: string;
+    unpairPendingWarning: string;
+    pendingCountLabel: string;
+    needsAttentionTitle: string;
+    needsAttentionEmpty: string;
+    conflictBadge: string;
+    rejectedBadge: string;
+    retryBtn: string;
+    dismissBtn: string;
+    pendingUnpairPreserved: string;
     cancel: string;
     appearanceTitle: string;
     languageLabel: string;
@@ -135,9 +207,10 @@ export interface MobileTranslation {
 export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
   en: {
     appName: 'Shayona Enterprise',
-    readOnlyBadge: 'Read-Only Companion',
+    offlineBadge: 'Offline Billing & Sync',
     tabs: {
       dashboard: 'Dashboard',
+      newBill: 'New Bill',
       invoices: 'Invoices',
       customers: 'Customers',
       buyers: 'Buyers',
@@ -166,6 +239,12 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
       light: 'Light',
       dark: 'Dark',
       system: 'Auto',
+      save: 'Save',
+      cancel: 'Cancel',
+      edit: 'Edit',
+      delete: 'Delete',
+      add: 'Add',
+      optional: 'Optional',
     },
     dashboard: {
       title: 'Business Overview',
@@ -198,10 +277,52 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
       qty: 'Qty',
       rate: 'Rate',
       amount: 'Amount',
+      recordPaymentBtn: 'Record Payment (Jama)',
+      payAmountLabel: 'Payment Amount (₹)',
+      payFullBakiBtn: 'Full Remaining (Baki)',
+      payDateLabel: 'Payment Date (YYYY-MM-DD)',
+      payNotesLabel: 'Notes (Optional)',
+      savePaymentBtn: 'Save Payment Offline',
+      paymentSaved: 'Payment saved locally and queued for sync.',
+    },
+    billing: {
+      title: 'New Counter Bill',
+      pairRequiredTitle: 'Pair with Desktop First',
+      pairRequiredMsg: 'Pair this phone in the Sync tab first so bills receive a unique mobile prefix (e.g. M1-0001).',
+      partyModeLabel: 'Party',
+      existingCustomer: 'Customer',
+      walkInCustomer: 'Walk-In',
+      existingBuyer: 'Buyer',
+      walkInName: 'Walk-In Customer Name',
+      walkInPhone: 'Mobile Number (Optional)',
+      selectParty: 'Select party below:',
+      invoiceDate: 'Bill Date (YYYY-MM-DD)',
+      itemsTitle: 'Bill Items',
+      pickFromCatalog: 'Add Product From Catalog',
+      addRowBtn: 'Add Item Row',
+      itemNamePlaceholder: 'Item description',
+      qtyLabel: 'Qty',
+      rateRupeesLabel: 'Rate (₹)',
+      grandTotal: 'Grand Total',
+      initialJamaLabel: 'Initial Payment (Jama ₹)',
+      fullPaidBtn: 'Full Paid',
+      zeroPaidBtn: 'Zero (Credit)',
+      remainingBaki: 'Remaining Baki',
+      notesLabel: 'Notes (Optional)',
+      saveBillBtn: 'Save Bill Offline',
+      savedMsg: 'Bill saved locally and queued for sync.',
     },
     parties: {
       customersTitle: 'Customers',
       buyersTitle: 'Buyers',
+      addCustomer: 'Add Customer',
+      addBuyer: 'Add Buyer',
+      editParty: 'Edit Party',
+      nameLabel: 'Name *',
+      phoneLabel: 'Mobile (10 digits)',
+      addressLabel: 'Address',
+      deleteConfirmTitle: 'Delete record?',
+      deleteConfirmMsg: 'This will remove the record locally and sync the deletion on next sync.',
       searchCustomers: 'Search customer by name or mobile...',
       searchBuyers: 'Search buyer by name or mobile...',
       ledgerTitle: 'Ledger Summary',
@@ -215,12 +336,26 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
     },
     products: {
       title: 'Products',
+      addProduct: 'Add Product',
+      editProduct: 'Edit Product',
+      nameLabel: 'Product Name *',
+      unitLabel: 'Unit * (e.g. KG, PCS)',
+      rateLabel: 'Selling Rate (₹) *',
+      descLabel: 'Description',
+      deleteConfirmTitle: 'Delete product?',
+      deleteConfirmMsg: 'This will delete the product locally and queue deletion for sync.',
       searchPlaceholder: 'Search products...',
       rate: 'Rate',
       unit: 'Unit',
     },
     expenses: {
       title: 'Expenses',
+      addExpense: 'Add Expense',
+      editExpense: 'Edit Expense',
+      dateLabel: 'Expense Date (YYYY-MM-DD) *',
+      amountLabel: 'Amount (₹) *',
+      deleteConfirmTitle: 'Delete expense?',
+      deleteConfirmMsg: 'This will delete the expense locally and queue deletion for sync.',
       totalLabel: 'Filtered Expenses',
       empty: 'No expenses in this date range.',
     },
@@ -250,7 +385,16 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
       pairFromTextBtn: 'Pair Using JSON',
       unpairBtn: 'Unpair Device',
       unpairConfirmTitle: 'Unpair this phone?',
-      unpairConfirmMsg: 'This removes the stored token and clears the local offline snapshot on this phone.',
+      unpairConfirmMsg: 'This removes the stored token and clears the cached snapshot.',
+      unpairPendingWarning: 'You have unsynced offline changes! Unpairing removes the token, while keeping your pending changes safely stored on this phone until you re-pair and sync.',
+      pendingCountLabel: 'Pending Changes to Sync',
+      needsAttentionTitle: 'Needs Attention',
+      needsAttentionEmpty: 'No conflicts or rejected operations.',
+      conflictBadge: 'CONFLICT',
+      rejectedBadge: 'REJECTED',
+      retryBtn: 'Retry on Next Sync',
+      dismissBtn: 'Discard Item',
+      pendingUnpairPreserved: 'Unpaired. Pending offline changes were kept safely on this phone.',
       cancel: 'Cancel',
       appearanceTitle: 'Language & Appearance',
       languageLabel: 'Language',
@@ -266,9 +410,10 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
   },
   gu: {
     appName: 'શાયોના એન્ટરપ્રાઇઝ',
-    readOnlyBadge: 'રીડ-ઓન્લી મોબાઇલ વ્યૂ',
+    offlineBadge: 'ઓફલાઇન બિલિંગ અને સિંક',
     tabs: {
       dashboard: 'ડેશબોર્ડ',
+      newBill: 'નવું બિલ',
       invoices: 'બધા બિલ',
       customers: 'ગ્રાહકો',
       buyers: 'ખરીદનાર',
@@ -297,6 +442,12 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
       light: 'લાઇટ',
       dark: 'ડાર્ક',
       system: 'ઓટો',
+      save: 'સાચવો',
+      cancel: 'રદ કરો',
+      edit: 'સુધારો',
+      delete: 'કાઢી નાખો',
+      add: 'ઉમેરો',
+      optional: 'મરજિયાત',
     },
     dashboard: {
       title: 'વ્યવસાય સારાંશ',
@@ -329,10 +480,52 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
       qty: 'જથ્થો',
       rate: 'ભાવ',
       amount: 'રકમ',
+      recordPaymentBtn: 'જમા રકમ નોંધો',
+      payAmountLabel: 'જમા રકમ (₹)',
+      payFullBakiBtn: 'પૂરી બાકી ચૂકવો',
+      payDateLabel: 'ચુકવણી તારીખ (YYYY-MM-DD)',
+      payNotesLabel: 'નોંધ (મરજિયાત)',
+      savePaymentBtn: 'ચુકવણી ઓફલાઇન સાચવો',
+      paymentSaved: 'જમા રકમ સ્થાનિક રીતે સાચવાઈ અને સિંક માટે કતારમાં મૂકાઈ.',
+    },
+    billing: {
+      title: 'નવું કાઉન્ટર બિલ',
+      pairRequiredTitle: 'પહેલા લેપટોપ સાથે પેર કરો',
+      pairRequiredMsg: 'બિલ નંબર (દા.ત. M1-0001) માટે પહેલા સિંક ટેબમાં ફોન પેર કરો.',
+      partyModeLabel: 'પાર્ટી',
+      existingCustomer: 'ગ્રાહક',
+      walkInCustomer: 'વોક-ઇન',
+      existingBuyer: 'ખરીદનાર',
+      walkInName: 'વોક-ઇન ગ્રાહકનું નામ',
+      walkInPhone: 'મોબાઇલ નંબર (મરજિયાત)',
+      selectParty: 'નીચેથી પાર્ટી પસંદ કરો:',
+      invoiceDate: 'બિલ તારીખ (YYYY-MM-DD)',
+      itemsTitle: 'બિલની વસ્તુઓ',
+      pickFromCatalog: 'પ્રોડક્ટ યાદીમાંથી ઉમેરો',
+      addRowBtn: 'નવી વસ્તુ ઉમેરો',
+      itemNamePlaceholder: 'વસ્તુની વિગત',
+      qtyLabel: 'જથ્થો',
+      rateRupeesLabel: 'ભાવ (₹)',
+      grandTotal: 'કુલ રકમ',
+      initialJamaLabel: 'શરૂઆતી જમા (₹)',
+      fullPaidBtn: 'પૂર્ણ જમા',
+      zeroPaidBtn: 'શૂન્ય (બાકી)',
+      remainingBaki: 'બાકી રકમ',
+      notesLabel: 'નોંધ (મરજિયાત)',
+      saveBillBtn: 'બિલ ઓફલાઇન સાચવો',
+      savedMsg: 'બિલ ઓફલાઇન સાચવાયું અને સિંક કતારમાં મૂકાયું.',
     },
     parties: {
       customersTitle: 'ગ્રાહકો',
       buyersTitle: 'ખરીદનાર (Buyers)',
+      addCustomer: 'નવો ગ્રાહક ઉમેરો',
+      addBuyer: 'નવો ખરીદનાર ઉમેરો',
+      editParty: 'વિગત સુધારો',
+      nameLabel: 'નામ *',
+      phoneLabel: 'મોબાઇલ (૧૦ અંક)',
+      addressLabel: 'સરનામું',
+      deleteConfirmTitle: 'રેકોર્ડ કાઢી નાખવો છે?',
+      deleteConfirmMsg: 'આ સ્થાનિક રેકોર્ડ દૂર થશે અને આગામી સિંક પર અપડેટ થશે.',
       searchCustomers: 'નામ અથવા મોબાઇલથી ગ્રાહક શોધો...',
       searchBuyers: 'નામ અથવા મોબાઇલથી ખરીદનાર શોધો...',
       ledgerTitle: 'ખાતા સારાંશ',
@@ -346,12 +539,26 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
     },
     products: {
       title: 'પ્રોડક્ટ્સ',
+      addProduct: 'નવું પ્રોડક્ટ ઉમેરો',
+      editProduct: 'પ્રોડક્ટ સુધારો',
+      nameLabel: 'પ્રોડક્ટ નામ *',
+      unitLabel: 'એકમ * (દા.ત. KG, PCS)',
+      rateLabel: 'વેચાણ ભાવ (₹) *',
+      descLabel: 'વર્ણન',
+      deleteConfirmTitle: 'પ્રોડક્ટ કાઢી નાખવું છે?',
+      deleteConfirmMsg: 'આ પ્રોડક્ટ સ્થાનિક રીતે દૂર થશે અને સિંક પર અપડેટ થશે.',
       searchPlaceholder: 'પ્રોડક્ટ શોધો...',
       rate: 'ભાવ',
       unit: 'એકમ',
     },
     expenses: {
       title: 'ખર્ચા (Expenses)',
+      addExpense: 'ખર્ચ ઉમેરો',
+      editExpense: 'ખર્ચ સુધારો',
+      dateLabel: 'ખર્ચની તારીખ (YYYY-MM-DD) *',
+      amountLabel: 'રકમ (₹) *',
+      deleteConfirmTitle: 'ખર્ચ કાઢી નાખવો છે?',
+      deleteConfirmMsg: 'આ ખર્ચ સ્થાનિક રીતે દૂર થશે અને સિંક પર અપડેટ થશે.',
       totalLabel: 'કુલ ખર્ચ',
       empty: 'આ તારીખમાં કોઈ ખર્ચ મળ્યો નથી.',
     },
@@ -381,7 +588,16 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
       pairFromTextBtn: 'JSON વડે પેર કરો',
       unpairBtn: 'ડિવાઇસ અનપેર કરો',
       unpairConfirmTitle: 'આ ફોન અનપેર કરવો છે?',
-      unpairConfirmMsg: 'ફોનમાંથી સુરક્ષિત ટોકન અને ઓફલાઇન ડેટા દૂર થશે.',
+      unpairConfirmMsg: 'ફોનમાંથી સુરક્ષિત ટોકન દૂર થશે.',
+      unpairPendingWarning: 'તમારી પાસે હજી સિંક ન થયેલા ફેરફારો છે! અનપેર કરવાથી માત્ર ટોકન દૂર થશે, બાકી રહેલા ફેરફારો ફોનમાં સુરક્ષિત રહેશે.',
+      pendingCountLabel: 'સિંક માટે બાકી ફેરફારો',
+      needsAttentionTitle: 'ધ્યાન જરૂરી છે (Needs Attention)',
+      needsAttentionEmpty: 'કોઈ વિવાદ અથવા અસ્વીકૃત એન્ટ્રી નથી.',
+      conflictBadge: 'વિવાદ (CONFLICT)',
+      rejectedBadge: 'અસ્વીકૃત (REJECTED)',
+      retryBtn: 'ફરી પ્રયાસ કરો',
+      dismissBtn: 'કાઢી નાખો',
+      pendingUnpairPreserved: 'અનપેર થયું. બાકી રહેલા ફેરફારો ફોનમાં સુરક્ષિત રાખેલ છે.',
       cancel: 'રદ કરો',
       appearanceTitle: 'ભાષા અને થીમ',
       languageLabel: 'ભાષા',
