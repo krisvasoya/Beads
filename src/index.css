@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+:root {
+  --shayona-primary: #1e293b;
+  --shayona-accent: #2563eb;
+  --shayona-jama: #059669;
+  --shayona-baki: #dc2626;
+  --shayona-expense: #d97706;
+  --shayona-bg: #f8fafc;
+  --shayona-surface: #ffffff;
+  --shayona-surface-subtle: #f1f5f9;
+  --shayona-text: #0f172a;
+  --shayona-text-secondary: #475569;
+  --shayona-border: #e2e8f0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --shayona-primary: #4f8cff;
+    --shayona-accent: #4f8cff;
+    --shayona-jama: #35d08a;
+    --shayona-baki: #ff626b;
+    --shayona-expense: #f3b94b;
+    --shayona-bg: #0b1220;
+    --shayona-surface: #151f33;
+    --shayona-surface-subtle: #1c2940;
+    --shayona-text: #f5f7fb;
+    --shayona-text-secondary: #aeb9ca;
+    --shayona-border: #33435c;
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--shayona-bg);
+  color: var(--shayona-text);
+  font-family:
+    'Inter',
+    'Nirmala UI',
+    'Noto Sans Gujarati',
+    'Segoe UI',
+    system-ui,
+    -apple-system,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
