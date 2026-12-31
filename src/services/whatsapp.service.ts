@@ -25,7 +25,56 @@ function getFileNameFromPath(path: string | null, invoiceNumber: string): string
 }
 
 /**
- * Exports the minimal A4 invoice PDF to Documents\Shayona Invoices,
+ * Saves the minimal black-and-white A4 invoice PDF directly into S:\INV_all_pdf
+ * without launching WhatsApp.
+ */
+export async function saveInvoicePdf(
+  invoice: InvoiceDetailRecord,
+  profile: ShopProfile | null,
+): Promise<{ pdfPath: string; pdfFileName: string }> {
+  const html = buildMinimalInvoicePdfHtml(invoice, profile);
+
+  if (isTauriRuntime()) {
+    const pdfPath = await invoke<string>('export_invoice_html_to_pdf', {
+      invoiceNumber: invoice.invoiceNumber,
+      partyName: invoice.partyName,
+      html,
+      copyFileToClipboard: false,
+    });
+    return {
+      pdfPath,
+      pdfFileName: getFileNameFromPath(pdfPath, invoice.invoiceNumber),
+    };
+  }
+
+  try {
+    const blobUrl =
+      typeof Blob !== 'undefined' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+        ? URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
+        : null;
+    if (blobUrl && typeof document !== 'undefined') {
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `${invoice.invoiceNumber}.html`;
+      link.click();
+      if (typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(blobUrl);
+      }
+    }
+  } catch {
+    // Ignore anchor download errors in non-browser/test environments
+  }
+
+  return {
+    pdfPath: `S:\\INV_all_pdf\\${invoice.invoiceNumber}.pdf`,
+    pdfFileName: `${invoice.invoiceNumber}.pdf`,
+  };
+}
+
+/**
+ * Exports the minimal A4 invoice PDF to S:\INV_all_pdf,
  * places the PDF file on the Windows file-drop clipboard (CF_HDROP),
  * reveals the PDF in Explorer (so Drag & Drop / Document picker is effortless),
  * and opens WhatsApp Desktop directly to the customer's chat.

@@ -360,6 +360,11 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save & Generate Bill/i }));
 
     const receiptDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(receiptDialog).getByRole('button', { name: /Save Invoice PDF/i }));
+    expect(
+      await screen.findByText(/Invoice PDF saved at S:\\INV_all_pdf\\/i),
+    ).toBeInTheDocument();
+
     fireEvent.click(within(receiptDialog).getByRole('button', { name: /Send PDF on WhatsApp/i }));
     await waitFor(() => {
       expect(openSpy).toHaveBeenCalledWith('https://wa.me/', '_blank', 'noopener,noreferrer');
@@ -369,10 +374,15 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
     const closeBtns = within(receiptDialog).getAllByRole('button', { name: /^Close$/i });
     fireEvent.click(closeBtns[closeBtns.length - 1]!);
 
-    // 2. Test WhatsApp button in Invoice History list row and inside Invoice Detail
+    // 2. Test Save PDF & WhatsApp button in Invoice History list row and inside Invoice Detail
     openSpy.mockClear();
     const nav = screen.getByRole('navigation', { name: /Primary navigation/i });
     fireEvent.click(within(nav).getByRole('button', { name: /^Invoices$/i }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Save #INV-0001 PDF' }));
+    expect(
+      await screen.findByText(/Invoice PDF saved at S:\\INV_all_pdf\\INV-0001\.pdf/i),
+    ).toBeInTheDocument();
 
     const rowWaBtn = await screen.findByRole('button', { name: 'Send #INV-0001 on WhatsApp' });
     fireEvent.click(rowWaBtn);

@@ -115,7 +115,7 @@ export function WhatsAppPdfShareModal({
                 from the opened File Explorer window directly into the WhatsApp chat.
               </li>
               <li>
-                Or press <kbd className="rounded border border-[var(--shayona-border)] px-1.5 py-0.5 text-[10px] font-bold">Ctrl + V</kbd> in the chat box (or click <strong>📎 → Document</strong> and select it from <code className="font-mono">Documents\Shayona Invoices</code>).
+                Or press <kbd className="rounded border border-[var(--shayona-border)] px-1.5 py-0.5 text-[10px] font-bold">Ctrl + V</kbd> in the chat box (or click <strong>📎 → Document</strong> and select it from <code className="font-mono">S:\INV_all_pdf</code>).
               </li>
             </ol>
           </div>

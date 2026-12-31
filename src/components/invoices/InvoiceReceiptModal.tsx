@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { CheckCircle2, MessageCircle, Plus, Printer, X } from 'lucide-react';
+import { CheckCircle2, FileDown, MessageCircle, Plus, Printer, X } from 'lucide-react';
 import { formatCurrency } from '@/domain/currency';
 import { useLanguage } from '@/localization';
 import {
+  openSavedInvoicePdf,
   revealSavedInvoicePdf,
+  saveInvoicePdf,
   shareInvoiceOnWhatsApp,
   WhatsAppPdfShareResult,
 } from '@/services/whatsapp.service';
@@ -28,6 +30,7 @@ export function InvoiceReceiptModal({
 }: InvoiceReceiptModalProps) {
   const { t } = useLanguage();
   const [waBusy, setWaBusy] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [waShareResult, setWaShareResult] = useState<WhatsAppPdfShareResult | null>(null);
   const [waModalOpen, setWaModalOpen] = useState(false);
   const [waStatus, setWaStatus] = useState<{
@@ -38,8 +41,29 @@ export function InvoiceReceiptModal({
 
   if (!invoice) return null;
 
+  const handleSavePdf = async () => {
+    if (pdfBusy || waBusy) return;
+    setPdfBusy(true);
+    setWaStatus(null);
+    try {
+      const res = await saveInvoicePdf(invoice, profile);
+      setWaStatus({
+        kind: 'ok',
+        text: `${t.receipt.pdfSavedNote} ${res.pdfPath}`,
+        pdfPath: res.pdfPath,
+      });
+    } catch (err) {
+      setWaStatus({
+        kind: 'err',
+        text: err instanceof Error ? err.message : t.receipt.whatsappError,
+      });
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
   const handleShareWhatsApp = async () => {
-    if (waBusy) return;
+    if (waBusy || pdfBusy) return;
     setWaBusy(true);
     setWaStatus(null);
     try {
@@ -157,13 +181,22 @@ export function InvoiceReceiptModal({
                   {waStatus.text}
                 </p>
                 {waStatus.pdfPath && (
-                  <button
-                    type="button"
-                    onClick={() => void revealSavedInvoicePdf(waStatus.pdfPath!)}
-                    className="rounded border border-[var(--shayona-jama-border)] px-2 py-0.5 text-[11px] font-semibold text-[var(--shayona-jama)] hover:underline cursor-pointer"
-                  >
-                    {t.receipt.whatsappShowPdfBtn}
-                  </button>
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void openSavedInvoicePdf(waStatus.pdfPath!)}
+                      className="rounded border border-[var(--shayona-jama-border)] px-2 py-0.5 text-[11px] font-semibold text-[var(--shayona-jama)] hover:underline cursor-pointer"
+                    >
+                      {t.receipt.openPdfBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void revealSavedInvoicePdf(waStatus.pdfPath!)}
+                      className="rounded border border-[var(--shayona-jama-border)] px-2 py-0.5 text-[11px] font-semibold text-[var(--shayona-jama)] hover:underline cursor-pointer"
+                    >
+                      {t.receipt.whatsappShowPdfBtn}
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -189,7 +222,16 @@ export function InvoiceReceiptModal({
             </button>
             <button
               type="button"
-              disabled={waBusy}
+              disabled={pdfBusy || waBusy}
+              onClick={() => void handleSavePdf()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] px-4 py-2 text-sm font-semibold text-[var(--shayona-text)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            >
+              <FileDown className="h-4 w-4" />
+              {pdfBusy ? t.receipt.savingPdf : t.receipt.savePdfBtn}
+            </button>
+            <button
+              type="button"
+              disabled={waBusy || pdfBusy}
               onClick={() => void handleShareWhatsApp()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#16a34a] px-4 py-2 text-sm font-semibold text-white hover:bg-[#15803d] disabled:opacity-50 cursor-pointer"
             >

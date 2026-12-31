@@ -8,34 +8,21 @@ use uuid::Uuid;
 pub fn resolve_invoices_export_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(profile) = std::env::var("USERPROFILE") {
-            let trimmed = profile.trim();
+        PathBuf::from(r"S:\INV_all_pdf")
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            let trimmed = home.trim();
             if !trimmed.is_empty() {
                 return PathBuf::from(trimmed)
                     .join("Documents")
                     .join("Shayona Invoices");
             }
         }
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            let trimmed = local.trim();
-            if !trimmed.is_empty() {
-                return PathBuf::from(trimmed)
-                    .join("ShayonaEnterprise")
-                    .join("Invoices");
-            }
-        }
+        std::env::temp_dir().join("Shayona Invoices")
     }
-
-    if let Ok(home) = std::env::var("HOME") {
-        let trimmed = home.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed)
-                .join("Documents")
-                .join("Shayona Invoices");
-        }
-    }
-
-    std::env::temp_dir().join("Shayona Invoices")
 }
 
 pub fn sanitize_invoice_filename(invoice_number: &str, party_name: &str) -> String {
@@ -309,6 +296,12 @@ pub fn copy_invoice_pdf_to_clipboard_impl(pdf_path: &str) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_export_dir_targets_configured_s_drive_folder() {
+        assert_eq!(resolve_invoices_export_dir(), PathBuf::from(r"S:\INV_all_pdf"));
+    }
 
     #[test]
     fn sanitizes_invoice_pdf_filenames_safely() {
