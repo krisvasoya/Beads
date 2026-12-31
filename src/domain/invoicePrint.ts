@@ -37,8 +37,11 @@ export interface PrintableInvoiceModel {
   shopAddress: string;
   invoiceNumber: string;
   formattedDate: string;
-  partyLabel: string;
+  billedToLabel: string;
   partyName: string;
+  partyPhone: string;
+  statusLabel: string;
+  statusValue: 'PAID' | 'BAKI DUE';
   items: {
     index: number;
     description: string;
@@ -47,44 +50,41 @@ export interface PrintableInvoiceModel {
     amountPaise: number;
   }[];
   grandTotalPaise: number;
+  paidAmountPaise: number;
+  remainingAmountPaise: number;
   wordsEn: string;
-  wordsGu: string;
-  activeWords: string;
+  amountInWordsLabel: string;
   notes: string;
+  thankYouText: string;
   signatoryLabel: string;
 }
 
 /**
- * Builds customer-facing printable invoice data strictly following Shayona rules:
- * Grand Total + Amount in Words ONLY (zero Jama, Paid, Baki, Remaining Due, Subtotal, or GST).
+ * Builds the customer-facing printable invoice view model.
+ * Strictly English-only regardless of active application UI language.
  */
 export function buildPrintableInvoiceModel(
   invoice: InvoiceDetailRecord,
   profile: ShopProfile | null,
-  language: AppLanguage,
+  _appLanguage?: AppLanguage,
 ): PrintableInvoiceModel {
-  const isGu = language === 'gu';
+  void _appLanguage;
   const grandTotalRupees = invoice.totalAmount / 100;
   const wordsEn = amountInWords(grandTotalRupees, 'en');
-  const wordsGu = amountInWords(grandTotalRupees, 'gu');
 
   return {
-    title: isGu ? 'ઇનવોઇસ (INVOICE)' : 'INVOICE',
-    subtitle: isGu ? 'હોલસેલ અને રિટેલ કાઉન્ટર બિલિંગ' : 'Wholesale & Retail Counter Billing',
+    title: 'INVOICE',
+    subtitle: 'Wholesale & Retail Counter Billing',
     shopName: (profile?.shopName || 'Shayona Enterprise').trim(),
     shopPhone: profile?.phone ? formatPhoneDisplay(profile.phone) : '',
     shopAddress: (profile?.address || '').trim(),
     invoiceNumber: invoice.invoiceNumber,
     formattedDate: formatInvoiceDate(invoice.invoiceDate),
-    partyLabel:
-      invoice.partyType === 'CUSTOMER'
-        ? isGu
-          ? 'ગ્રાહક (CUSTOMER)'
-          : 'CUSTOMER'
-        : isGu
-          ? 'વેપારી (BUYER)'
-          : 'BUYER',
+    billedToLabel: 'BILLED TO',
     partyName: invoice.partyName,
+    partyPhone: invoice.partyPhone ? formatPhoneDisplay(invoice.partyPhone) : '',
+    statusLabel: 'Status',
+    statusValue: invoice.remainingAmount <= 0 ? 'PAID' : 'BAKI DUE',
     items: invoice.items.map((item, idx) => ({
       index: idx + 1,
       description: item.itemName,
@@ -93,10 +93,12 @@ export function buildPrintableInvoiceModel(
       amountPaise: item.amount,
     })),
     grandTotalPaise: invoice.totalAmount,
+    paidAmountPaise: invoice.paidAmount,
+    remainingAmountPaise: invoice.remainingAmount,
     wordsEn,
-    wordsGu,
-    activeWords: isGu ? wordsGu : wordsEn,
+    amountInWordsLabel: 'Amount in Words (EN)',
     notes: (invoice.notes || '').trim(),
-    signatoryLabel: isGu ? 'સહી / સિક્કો' : 'Authorised Signatory',
+    thankYouText: 'Thank you for your business!',
+    signatoryLabel: 'AUTHORIZED SIGNATORY',
   };
 }

@@ -68,7 +68,16 @@ Updated `src/features/dashboard/DashboardPage.tsx` (removing all cloud sync term
 
 ---
 
-## 6. Test & Verification Results
+## 6. English-Only Printed Invoice Verification
+
+In addition to local storage & backups, the printable A4 invoice ([src/components/invoices/PrintableInvoiceSheet.tsx](file:///C:/Users/krish%20vasoya/OneDrive/Desktop/shayon%20deck/src/components/invoices/PrintableInvoiceSheet.tsx) & [src/domain/invoicePrint.ts](file:///C:/Users/krish%20vasoya/OneDrive/Desktop/shayon%20deck/src/domain/invoicePrint.ts)) was updated and verified to output **100% English-only text** even when the application UI is set to Gujarati (`ગુજરાતી`):
+- Uses exact required labels: `BILLED TO`, `Invoice No.`, `Date`, `Status` (`PAID` / `BAKI DUE`), `Item Description`, `Qty`, `Rate (₹)`, `Amount (₹)`, `Grand Total`, `Paid Amount`, `Remaining Balance Due`, `Amount in Words (EN)`, `Thank you for your business!`, and `AUTHORIZED SIGNATORY`.
+- Outputs English amount in words only (e.g., `Three Lakh Six Thousand Rupees Only`), removing Gujarati words from printed bills while preserving `numberToWordsGu` and full Gujarati UI localization everywhere else in the app.
+- Regression tests in `tests/domain.test.ts`, `tests/billing.test.tsx`, and `tests/phase3-ledger-payments.test.tsx` assert `/[\u0A80-\u0AFF]/` does not appear anywhere in `#shayona-print-root`.
+
+---
+
+## 7. Test & Verification Results
 
 All automated checks passed **after final edits** with exit code `0`:
 
@@ -86,7 +95,7 @@ All automated checks passed **after final edits** with exit code `0`:
 
 ---
 
-## 7. Recovery Instructions
+## 8. Recovery Instructions
 
 1. **Undo a Mistaken Restore:** Open **Backup & Restore**, locate the automatic `shayona-pre-restore-*.shayonabackup` file created in `%USERPROFILE%\Documents\Shayona Backups`, click **Inspect & Verify**, and click **Restore This Backup**.
 2. **Recover on a Fresh Windows Installation / Reinstall:** Copy your latest `.shayonabackup` file from USB/Documents, launch **Shayona Desktop**, go to **Backup & Restore -> Choose .shayonabackup File from PC / USB...**, verify green `Integrity & SHA-256 Verified`, and click **Restore This Backup**.
@@ -94,7 +103,7 @@ All automated checks passed **after final edits** with exit code `0`:
 
 ---
 
-## 8. Files Created & Modified
+## 9. Files Created & Modified
 
 - **Rust Backend:** `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `src-tauri/src/lib.rs`, `src-tauri/src/db/mod.rs`, `src-tauri/src/db/migrations.rs`, `src-tauri/src/db/commands.rs`, `src-tauri/src/db/ledger.rs`, `src-tauri/src/db/crypto_local.rs` (new), `src-tauri/src/db/auth_local.rs` (new), `src-tauri/src/db/backup.rs` (new).
 - **Frontend & Domain:** `.env.example`, `src/domain/environment.ts`, `src/types/billing.ts`, `src/services/db.service.ts`, `src/features/billing/hooks.ts`, `src/store/workspaceStore.ts`, `src/localization/translations.ts`, `src/components/security/AppLockOverlay.tsx` (new), `src/features/backups/BackupsPage.tsx` (new), `src/features/dashboard/DashboardPage.tsx`, `src/features/settings/SettingsPage.tsx`, `src/components/layout/DesktopShell.tsx`, `src/App.tsx`.

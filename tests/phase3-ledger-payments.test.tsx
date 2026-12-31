@@ -8,6 +8,7 @@ import { useThemeStore } from '@/theme/themeStore';
 
 describe('Phase 3 Invoices, Payments, Buyers, Expenses & Dashboard Integration', () => {
   beforeEach(() => {
+    window.localStorage.clear();
     resetPreviewStoreForTests();
     useWorkspaceStore.setState({
       activeUserId: DEFAULT_LOCAL_USER_ID,
@@ -107,17 +108,32 @@ describe('Phase 3 Invoices, Payments, Buyers, Expenses & Dashboard Integration',
     expect(screen.getAllByText('₹400.00').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('UPI Instalment')).toBeInTheDocument();
 
-    // Print previously saved invoice from Invoice Detail screen cleanly without Jama/Baki
-    fireEvent.click(screen.getByRole('button', { name: /Print A4 Invoice/i }));
+    // Switch application UI to Gujarati while keeping printed invoice 100% English-only
+    fireEvent.click(screen.getByRole('button', { name: 'ગુજરાતી' }));
+    expect(await screen.findByText(/બિલની વસ્તુઓ/i)).toBeInTheDocument();
+
+    // Print previously saved invoice from Invoice Detail screen cleanly in English only
+    fireEvent.click(screen.getByRole('button', { name: /A4 બિલ પ્રિન્ટ કરો/i }));
     await waitFor(() => {
       const printRoot = document.getElementById('shayona-print-root');
-      expect(printRoot?.textContent).toContain('INV-0001');
-      expect(printRoot?.textContent).toContain('₹1,000.00');
-      expect(printRoot?.textContent).toContain('One Thousand Rupees Only');
-      expect(printRoot?.textContent).not.toMatch(/Jama|Baki|Remaining Balance/i);
+      const text = printRoot?.textContent ?? '';
+      expect(text).toContain('INV-0001');
+      expect(text).toContain('BILLED TO');
+      expect(text).toContain('Grand Total');
+      expect(text).toContain('₹1,000.00');
+      expect(text).toContain('Paid Amount');
+      expect(text).toContain('₹600.00');
+      expect(text).toContain('Remaining Balance Due');
+      expect(text).toContain('₹400.00');
+      expect(text).toContain('One Thousand Rupees Only');
+      expect(text).toContain('Thank you for your business!');
+      expect(text).toContain('AUTHORIZED SIGNATORY');
+      expect(text).not.toMatch(/[\u0A80-\u0AFF]/);
       expect(printSpy).toHaveBeenCalled();
     });
 
+    // Switch application UI back to EN at end of test
+    fireEvent.click(screen.getByRole('button', { name: 'EN' }));
     printSpy.mockRestore();
   });
 

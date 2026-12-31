@@ -61,21 +61,34 @@ describe('Phase 2 Counter Billing UI & A4 Print Isolation', () => {
     expect(within(dialog).getByText(/Saved in local SQLite/i)).toBeInTheDocument();
     expect(within(dialog).getByText('Rameshbhai Patel')).toBeInTheDocument();
 
-    // Verify dedicated #shayona-print-root is isolated from modal chrome and hides Jama/Baki
+    // Verify dedicated #shayona-print-root is isolated from modal chrome and is 100% English-only
     fireEvent.click(within(dialog).getByRole('button', { name: /Print A4 Invoice/i }));
 
     await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
 
     const printRoot = document.getElementById('shayona-print-root');
     expect(printRoot).not.toBeNull();
-    expect(printRoot?.textContent).toContain('Rameshbhai Patel');
-    expect(printRoot?.textContent).toContain('₹375.00');
-    expect(printRoot?.textContent).toContain('Three Hundred Seventy Five Rupees Only');
-    // Customer-facing printout strictly omits modal UI and Jama/Baki
-    expect(printRoot?.textContent).not.toContain('Saved in local SQLite');
-    expect(printRoot?.textContent).not.toContain('Print A4 Invoice');
-    expect(printRoot?.textContent).not.toContain('Jama');
-    expect(printRoot?.textContent).not.toContain('Baki');
+    const printText = printRoot?.textContent ?? '';
+    expect(printText).toContain('BILLED TO');
+    expect(printText).toContain('Invoice No.');
+    expect(printText).toContain('Date');
+    expect(printText).toContain('Status');
+    expect(printText).toContain('BAKI DUE');
+    expect(printText).toContain('Item Description');
+    expect(printText).toContain('Grand Total');
+    expect(printText).toContain('₹375.00');
+    expect(printText).toContain('Paid Amount');
+    expect(printText).toContain('₹100.00');
+    expect(printText).toContain('Remaining Balance Due');
+    expect(printText).toContain('₹275.00');
+    expect(printText).toContain('Amount in Words (EN)');
+    expect(printText).toContain('Three Hundred Seventy Five Rupees Only');
+    expect(printText).toContain('Thank you for your business!');
+    expect(printText).toContain('AUTHORIZED SIGNATORY');
+    // Zero Gujarati Unicode characters & zero modal controls
+    expect(printText).not.toMatch(/[\u0A80-\u0AFF]/);
+    expect(printText).not.toContain('Saved in local SQLite');
+    expect(printText).not.toContain('Print A4 Invoice');
 
     printSpy.mockRestore();
   });

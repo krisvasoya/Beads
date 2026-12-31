@@ -134,7 +134,7 @@ describe('Phase 2 Repository Invariants (User Isolation, Safe Delete, Print Mode
     ).rejects.toThrow('already exists');
   });
 
-  it('builds customer-facing printable invoice with Grand Total + Words ONLY', async () => {
+  it('builds 100% English-only printable invoice even when UI language is Gujarati', async () => {
     const inv = await dbService.createInvoice('user-a', {
       id: null,
       invoiceNumber: 'INV-0001',
@@ -142,23 +142,30 @@ describe('Phase 2 Repository Invariants (User Isolation, Safe Delete, Print Mode
       customerId: null,
       walkInCustomerName: 'Walk-in Buyer',
       walkInCustomerPhone: null,
-      items: [{ itemName: 'Cotton Fabric', quantity: 2, rate: 100000 }],
-      paidAmount: 50000,
+      items: [{ itemName: 'Cotton Fabric', quantity: 3, rate: 10200000 }], // ₹3,06,000.00
+      paidAmount: 5000000, // ₹50,000.00
       notes: 'Deliver by evening',
     });
     const profile = await dbService.updateProfile('user-a', {
       shopName: 'Shayona Enterprise',
       phone: '+919898967433',
       address: 'Ring Road, Surat',
-      language: 'en',
+      language: 'gu',
     });
 
-    const printable = buildPrintableInvoiceModel(inv, profile, 'en');
-    expect(printable.grandTotalPaise).toBe(200000);
-    expect(printable.wordsEn).toBe('Two Thousand Rupees Only');
-    expect(printable.wordsGu).toBe('બે હજાર રૂપિયા પૂરા');
-    expect('paidAmount' in printable).toBe(false);
-    expect('remainingAmount' in printable).toBe(false);
+    const printable = buildPrintableInvoiceModel(inv, profile, 'gu');
+    expect(printable.billedToLabel).toBe('BILLED TO');
+    expect(printable.statusValue).toBe('BAKI DUE');
+    expect(printable.grandTotalPaise).toBe(30600000);
+    expect(printable.paidAmountPaise).toBe(5000000);
+    expect(printable.remainingAmountPaise).toBe(25600000);
+    expect(printable.wordsEn).toBe('Three Lakh Six Thousand Rupees Only');
+    expect(printable.amountInWordsLabel).toBe('Amount in Words (EN)');
+    expect(printable.thankYouText).toBe('Thank you for your business!');
+    expect(printable.signatoryLabel).toBe('AUTHORIZED SIGNATORY');
+    expect('wordsGu' in printable).toBe(false);
+    // Zero Gujarati Unicode characters anywhere in printed invoice model
+    expect(JSON.stringify(printable)).not.toMatch(/[\u0A80-\u0AFF]/);
   });
 });
 
