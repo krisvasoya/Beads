@@ -15,7 +15,7 @@ pub struct AppRuntimeInfo {
 
 pub fn build_runtime_info() -> AppRuntimeInfo {
     AppRuntimeInfo {
-        app_name: "Shayona Desktop".to_string(),
+        app_name: "Shayona Enterprise".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn runtime_info_has_expected_metadata() {
         let info = build_runtime_info();
-        assert_eq!(info.app_name, "Shayona Desktop");
+        assert_eq!(info.app_name, "Shayona Enterprise");
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
         assert!(info.is_tauri);
         assert!(!info.platform.is_empty());

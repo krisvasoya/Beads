@@ -10,7 +10,9 @@ import {
   useDeleteLocalOperator,
   useDisableAppLock,
   useEnableAppLock,
+  useIdleLockMinutes,
   useLocalAuthStatus,
+  useSetIdleLockMinutes,
   useShopProfile,
   useUpdateShopProfile,
 } from '@/features/billing/hooks';
@@ -27,11 +29,13 @@ export function SettingsPage() {
   const { data: profile } = useShopProfile(activeUserId);
   const { data: dbStatus } = useDbStatus();
   const { data: authStatus } = useLocalAuthStatus();
+  const { data: idleLockMinutes = 10 } = useIdleLockMinutes();
   const updateProfileMutation = useUpdateShopProfile(activeUserId);
   const enableLockMutation = useEnableAppLock();
   const disableLockMutation = useDisableAppLock();
   const createOperatorMutation = useCreateLocalOperator();
   const deleteOperatorMutation = useDeleteLocalOperator();
+  const setIdleLockMutation = useSetIdleLockMinutes();
 
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -432,16 +436,39 @@ export function SettingsPage() {
               </button>
             </div>
 
-            {/* Lock Now / Disable App Lock */}
+            {/* Auto-lock Inactivity Timeout, Lock Now & Disable App Lock */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--shayona-border)] pt-3">
-              <button
-                type="button"
-                onClick={() => setLockState(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--shayona-surface-subtle)]"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                {t.security.lockNowBtn}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLockState(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--shayona-surface-subtle)]"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  {t.security.lockNowBtn}
+                </button>
+
+                <label className="inline-flex items-center gap-1.5 text-xs">
+                  <span className="text-[var(--shayona-text-secondary)] font-medium">
+                    {t.security.autoLockLabel}:
+                  </span>
+                  <select
+                    aria-label={t.security.autoLockLabel}
+                    value={idleLockMinutes}
+                    onChange={(e) => {
+                      const mins = parseInt(e.target.value, 10);
+                      void setIdleLockMutation.mutateAsync(mins);
+                    }}
+                    className="rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-1.5 text-xs"
+                  >
+                    <option value={5}>{t.security.autoLockMinutes.replace('{m}', '5')}</option>
+                    <option value={10}>{t.security.autoLockMinutes.replace('{m}', '10')}</option>
+                    <option value={15}>{t.security.autoLockMinutes.replace('{m}', '15')}</option>
+                    <option value={30}>{t.security.autoLockMinutes.replace('{m}', '30')}</option>
+                    <option value={0}>{t.security.autoLockNever}</option>
+                  </select>
+                </label>
+              </div>
 
               <div className="flex items-center gap-2">
                 <input

@@ -11,6 +11,29 @@ use super::{
 };
 
 const APP_LOCK_PREF_KEY: &str = "local_app_lock_enabled";
+const LOCKOUT_PREF_KEY: &str = "auth_lockout_state";
+const MAX_FAILED_ATTEMPTS: u32 = 5;
+const LOCKOUT_SECONDS: i64 = 30;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct AuthLockoutState {
+    failed_attempts: u32,
+    locked_until_epoch: i64,
+}
+
+fn read_lockout_state(conn: &Connection) -> AuthLockoutState {
+    get_preference(conn, LOCKOUT_PREF_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<AuthLockoutState>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn write_lockout_state(conn: &Connection, state: &AuthLockoutState) {
+    if let Ok(json) = serde_json::to_string(state) {
+        let _ = set_preference(conn, LOCKOUT_PREF_KEY, &json);
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -234,12 +257,43 @@ pub fn verify_unlock(
         });
     }
 
-    if let Some(op_id) = operator_id.filter(|s| !s.trim().is_empty()) {
-        return verify_operator_secret(conn, &op_id, pin_or_password);
+    let now_epoch = Utc::now().timestamp();
+    let mut lockout = read_lockout_state(conn);
+    if lockout.locked_until_epoch > now_epoch {
+        let remaining = lockout.locked_until_epoch - now_epoch;
+        return Err(format!(
+            "Too many failed PIN attempts. Wait {remaining} seconds before trying again."
+        ));
     }
 
-    verify_any_owner_secret(conn, pin_or_password)
-        .map_err(|_| "Invalid PIN or password.".to_string())
+    let result = if let Some(op_id) = operator_id.filter(|s| !s.trim().is_empty()) {
+        verify_operator_secret(conn, &op_id, pin_or_password)
+    } else {
+        verify_any_owner_secret(conn, pin_or_password)
+            .map_err(|_| "Invalid PIN or password.".to_string())
+    };
+
+    match result {
+        Ok(info) => {
+            if lockout.failed_attempts > 0 || lockout.locked_until_epoch > 0 {
+                write_lockout_state(conn, &AuthLockoutState::default());
+            }
+            Ok(info)
+        }
+        Err(_) => {
+            lockout.failed_attempts = lockout.failed_attempts.saturating_add(1);
+            if lockout.failed_attempts >= MAX_FAILED_ATTEMPTS {
+                lockout.locked_until_epoch = now_epoch + LOCKOUT_SECONDS;
+                lockout.failed_attempts = 0;
+                write_lockout_state(conn, &lockout);
+                return Err(format!(
+                    "Too many failed PIN attempts. Wait {LOCKOUT_SECONDS} seconds before trying again."
+                ));
+            }
+            write_lockout_state(conn, &lockout);
+            Err("Invalid PIN or password.".to_string())
+        }
+    }
 }
 
 pub fn create_local_operator(
@@ -471,5 +525,25 @@ mod tests {
         assert!(disable_app_lock(&mut conn, "0000").is_err());
         let disabled = disable_app_lock(&mut conn, "4829").unwrap();
         assert!(!disabled.app_lock_enabled);
+    }
+
+    #[test]
+    fn pin_attempt_rate_limiting_locks_after_five_failures() {
+        let mut conn = open_in_memory().unwrap();
+        let enabled = enable_app_lock(&mut conn, "Shop Owner", "4829").unwrap();
+        let owner_id = enabled.operators[0].id.clone();
+
+        for _ in 0..4 {
+            let err = verify_unlock(&conn, Some(owner_id.clone()), "0000").unwrap_err();
+            assert_eq!(err, "Invalid PIN or password.");
+        }
+
+        // 5th consecutive failure triggers 30s cooldown
+        let locked_err = verify_unlock(&conn, Some(owner_id.clone()), "0000").unwrap_err();
+        assert!(locked_err.contains("Too many failed PIN attempts"));
+
+        // Even valid PIN is blocked while cooldown is active
+        let still_locked = verify_unlock(&conn, Some(owner_id), "4829").unwrap_err();
+        assert!(still_locked.contains("Too many failed PIN attempts"));
     }
 }

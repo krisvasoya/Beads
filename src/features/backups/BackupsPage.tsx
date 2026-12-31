@@ -166,6 +166,9 @@ export function BackupsPage() {
           </div>
         </div>
         <p className="text-[11px] text-[var(--shayona-text-secondary)]">{t.backups.usbNote}</p>
+        <p className="text-[11px] font-medium text-[var(--shayona-expense)]">
+          {t.backups.securityNotice}
+        </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

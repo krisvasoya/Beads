@@ -34,5 +34,18 @@ export default defineConfig({
   build: {
     minify: process.env.TAURI_ENV_DEBUG ? false : 'oxc',
     sourcemap: Boolean(process.env.TAURI_ENV_DEBUG),
+    rolldownOptions: {
+      output: {
+        manualChunks: (id) => {
+          if (id.includes('node_modules')) {
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('@tanstack/react-query')) return 'vendor-query';
+            if (id.includes('react-hook-form') || id.includes('zod')) return 'vendor-forms';
+            return 'vendor-react';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

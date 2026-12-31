@@ -320,7 +320,10 @@ export const translations = {
       preRestoreSavedLabel: 'Automatic pre-restore safety backup saved at',
       historyTitle: 'Backup Verification History',
       noHistory: 'No backups recorded yet.',
-      usbNote: 'Primary SQLite database always remains on internal PC storage (%LOCALAPPDATA%\\ShayonaEnterprise\\shayona.db). Disconnecting a USB drive never affects daily billing.',
+      usbNote:
+        'Primary SQLite database always remains on internal PC storage (%LOCALAPPDATA%\\ShayonaEnterprise\\shayona.db). Disconnecting a USB drive never affects daily billing.',
+      securityNotice:
+        'Integrity Notice: SHA-256 checksums detect file tampering or corruption and do NOT encrypt backup JSON contents. Store USB drives and backup files in a secure physical location.',
     },
     security: {
       title: 'Local Application PIN / Password Lock',
@@ -344,6 +347,9 @@ export const translations = {
       unlockBtn: 'Unlock Workspace',
       verifying: 'Verifying...',
       lockNowBtn: 'Lock App',
+      autoLockLabel: 'Auto-Lock After Inactivity',
+      autoLockNever: 'Never (Manual Lock Only)',
+      autoLockMinutes: '{m} Minutes',
     },
     common: {
       cancel: 'Cancel',
@@ -685,7 +691,10 @@ export const translations = {
       preRestoreSavedLabel: 'રિસ્ટોર પહેલાંનું સુરક્ષા બેકઅપ અહીં સેવ થયું છે',
       historyTitle: 'બેકઅપ ચકાસણી ઇતિહાસ',
       noHistory: 'હજી સુધી કોઈ બેકઅપ નોંધાયેલ નથી.',
-      usbNote: 'મુખ્ય SQLite ડેટાબેઝ હંમેશા કોમ્પ્યુટરમાં જ રહે છે (%LOCALAPPDATA%\\ShayonaEnterprise\\shayona.db). USB ડ્રાઇવ કાઢવાથી રોજિંદા બિલિંગને કોઈ અસર થતી નથી.',
+      usbNote:
+        'મુખ્ય SQLite ડેટાબેઝ હંમેશા કોમ્પ્યુટરમાં જ રહે છે (%LOCALAPPDATA%\\ShayonaEnterprise\\shayona.db). USB ડ્રાઇવ કાઢવાથી રોજિંદા બિલિંગને કોઈ અસર થતી નથી.',
+      securityNotice:
+        'સુરક્ષા નોંધ: SHA-256 ચેકસમ માત્ર ફાઇલની સચોટતા તપાસે છે અને બેકઅપ JSON ને એન્ક્રિપ્ટ કરતું નથી. USB અને બેકઅપ ફોલ્ડર સુરક્ષિત રાખો.',
     },
     security: {
       title: 'સ્થાનિક એપ્લિકેશન પિન / પાસવર્ડ લોક',
@@ -709,6 +718,9 @@ export const translations = {
       unlockBtn: 'અનલોક કરો',
       verifying: 'ચકાસણી ચાલુ છે...',
       lockNowBtn: 'એપ લોક કરો',
+      autoLockLabel: 'નિષ્ક્રિયતા પછી ઓટો-લોક',
+      autoLockNever: 'ક્યારેય નહીં (ફક્ત મેન્યુઅલ લોક)',
+      autoLockMinutes: '{m} મિનિટ',
     },
     common: {
       cancel: 'રદ કરો',

@@ -928,6 +928,28 @@ pub fn parse_and_validate_backup_content(
         }
     }
 
+    let computed_counts = build_record_counts(&envelope.payload);
+    if computed_counts != envelope.record_counts {
+        return (
+            BackupInspection {
+                valid: false,
+                file_path: file_path.to_string(),
+                format_version: envelope.format_version.clone(),
+                schema_version: envelope.schema_version,
+                created_at: envelope.created_at.clone(),
+                file_size_bytes,
+                checksum_sha256: envelope.checksum_sha256.clone(),
+                checksum_match: true,
+                record_counts: computed_counts,
+                error: Some(
+                    "Backup validation failed: header record counts do not match payload contents."
+                        .to_string(),
+                ),
+            },
+            None,
+        );
+    }
+
     let inspection = BackupInspection {
         valid: true,
         file_path: file_path.to_string(),
@@ -937,7 +959,7 @@ pub fn parse_and_validate_backup_content(
         file_size_bytes,
         checksum_sha256: envelope.checksum_sha256.clone(),
         checksum_match: true,
-        record_counts: build_record_counts(&envelope.payload),
+        record_counts: computed_counts,
         error: None,
     };
 
@@ -1859,6 +1881,81 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("disconnected") || err.contains("Cannot write"));
         assert!(db_path.is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn usb_transfer_fresh_pc_restore_and_record_count_tamper_detection() {
+        let root = temp_test_dir("usb-fresh");
+        let pc1_db = root.join("PC1").join("ShayonaEnterprise").join("shayona.db");
+        let pc1_backups = root.join("PC1").join("Documents").join("Shayona Backups");
+        let usb_dir = root.join("RemovableUSB").join("Shayona Backups");
+        let uid = "local-owner-default";
+
+        let usb_backup_path = {
+            let mut conn1 = open_and_initialize_with_paths(&pc1_db, &pc1_backups, None).unwrap();
+            let cust = create_customer(
+                &mut conn1,
+                uid,
+                CustomerInput {
+                    name: "Mehta Textiles".to_string(),
+                    phone: Some("+919898900002".to_string()),
+                    address: Some("Ahmedabad".to_string()),
+                },
+            )
+            .unwrap();
+            create_invoice(
+                &mut conn1,
+                uid,
+                CreateInvoiceInput {
+                    id: None,
+                    invoice_number: "INV-0001".to_string(),
+                    invoice_date: "2026-12-31".to_string(),
+                    party_type: Some("CUSTOMER".to_string()),
+                    party_id: Some(cust.id),
+                    customer_id: None,
+                    walk_in_customer_name: None,
+                    walk_in_customer_phone: None,
+                    items: vec![InvoiceItemInput {
+                        item_name: "Silk Roll".to_string(),
+                        quantity: 3.0,
+                        rate: 100000,
+                    }],
+                    paid_amount: 100000,
+                    notes: None,
+                },
+            )
+            .unwrap();
+            create_verified_backup(&conn1, Some(&usb_dir), &pc1_backups, "MANUAL")
+                .unwrap()
+                .backup_path
+        };
+
+        // Tampered header recordCounts must be rejected even if payload is intact
+        let tampered_counts = root.join("tampered-counts.shayonabackup");
+        let raw_usb = fs::read_to_string(&usb_backup_path).unwrap();
+        fs::write(&tampered_counts, raw_usb.replace("\"invoices\": 1", "\"invoices\": 9")).unwrap();
+        let tampered_check = inspect_backup_file(&tampered_counts);
+        assert!(!tampered_check.valid);
+        assert!(tampered_check
+            .error
+            .unwrap_or_default()
+            .contains("record counts do not match"));
+
+        // Restore USB backup onto a brand new clean PC database
+        let pc2_db = root.join("PC2").join("ShayonaEnterprise").join("shayona.db");
+        let pc2_backups = root.join("PC2").join("Documents").join("Shayona Backups");
+        let mut conn2 = open_and_initialize_with_paths(&pc2_db, &pc2_backups, None).unwrap();
+        let res = restore_backup_from_file(&mut conn2, Path::new(&usb_backup_path), &pc2_backups).unwrap();
+        assert!(res.integrity_ok);
+        assert_eq!(res.restored_counts.invoices, 1);
+        assert_eq!(res.restored_counts.customers, 1);
+
+        let inv_num: String = conn2
+            .query_row("SELECT invoice_number FROM invoices WHERE deleted_locally = 0", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(inv_num, "INV-0001");
 
         let _ = fs::remove_dir_all(&root);
     }

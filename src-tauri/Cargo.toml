@@ -1,7 +1,7 @@
 [package]
 name = "shayona-desktop"
-version = "0.1.0"
-description = "Shayona Desktop — Retail & Wholesale Billing and Ledger Management"
+version = "1.0.0"
+description = "Shayona Enterprise — Retail & Wholesale Billing and Ledger Management"
 authors = ["Shayona Enterprise"]
 edition = "2021"
 

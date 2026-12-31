@@ -281,6 +281,29 @@ export function useLocalAuthStatus() {
   });
 }
 
+export function useIdleLockMinutes() {
+  return useQuery({
+    queryKey: ['pref-idle-lock-minutes'],
+    queryFn: async () => {
+      const val = await dbService.getPreference('local_inactivity_lock_minutes');
+      if (val === null) return 10;
+      const parsed = parseInt(val, 10);
+      return Number.isFinite(parsed) && parsed >= 0 ? parsed : 10;
+    },
+  });
+}
+
+export function useSetIdleLockMinutes() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (minutes: number) =>
+      dbService.setPreference('local_inactivity_lock_minutes', String(minutes)),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['pref-idle-lock-minutes'] });
+    },
+  });
+}
+
 export function useEnableAppLock() {
   const qc = useQueryClient();
   return useMutation({

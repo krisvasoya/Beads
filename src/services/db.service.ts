@@ -86,6 +86,8 @@ interface PreviewState {
   preferences: Map<string, string>;
   operators: Map<string, StoredOperatorRow>;
   appLockEnabled: boolean;
+  failedAttempts: number;
+  lockedUntilMs: number;
   backupHistory: BackupHistoryRecord[];
   backupFiles: Map<string, string>;
 }
@@ -101,6 +103,8 @@ const previewState: PreviewState = {
   preferences: new Map(),
   operators: new Map(),
   appLockEnabled: false,
+  failedAttempts: 0,
+  lockedUntilMs: 0,
   backupHistory: [],
   backupFiles: new Map(),
 };
@@ -116,6 +120,8 @@ export function resetPreviewStoreForTests(): void {
   previewState.preferences.clear();
   previewState.operators.clear();
   previewState.appLockEnabled = false;
+  previewState.failedAttempts = 0;
+  previewState.lockedUntilMs = 0;
   previewState.backupHistory = [];
   previewState.backupFiles.clear();
 }
@@ -243,6 +249,45 @@ async function parseAndValidatePreviewBackup(
         envelope: null,
       };
     }
+    const computedCounts: BackupRecordCounts = {
+      profiles: env.payload.profiles.length,
+      customers: env.payload.customers.length,
+      buyers: env.payload.buyers.length,
+      products: env.payload.products.length,
+      invoices: env.payload.invoices.length,
+      invoiceItems: env.payload.invoices.reduce((s, i) => s + i.items.length, 0),
+      payments: env.payload.payments.length,
+      expenses: env.payload.expenses.length,
+    };
+    const rc = env.recordCounts;
+    if (
+      !rc ||
+      rc.profiles !== computedCounts.profiles ||
+      rc.customers !== computedCounts.customers ||
+      rc.buyers !== computedCounts.buyers ||
+      rc.products !== computedCounts.products ||
+      rc.invoices !== computedCounts.invoices ||
+      rc.invoiceItems !== computedCounts.invoiceItems ||
+      rc.payments !== computedCounts.payments ||
+      rc.expenses !== computedCounts.expenses
+    ) {
+      return {
+        inspection: {
+          valid: false,
+          filePath,
+          formatVersion: env.formatVersion,
+          schemaVersion: env.schemaVersion,
+          createdAt: env.createdAt,
+          fileSizeBytes: content.length,
+          checksumSha256: env.checksumSha256,
+          checksumMatch: true,
+          recordCounts: computedCounts,
+          error:
+            'Backup validation failed: header record counts do not match payload contents.',
+        },
+        envelope: null,
+      };
+    }
     return {
       inspection: {
         valid: true,
@@ -253,7 +298,7 @@ async function parseAndValidatePreviewBackup(
         fileSizeBytes: content.length,
         checksumSha256: env.checksumSha256,
         checksumMatch: true,
-        recordCounts: env.recordCounts,
+        recordCounts: computedCounts,
         error: null,
       },
       envelope: env,
@@ -1274,13 +1319,30 @@ export const dbService = {
         createdAt: nowIso(),
       };
     }
+    const nowMs = Date.now();
+    if (previewState.lockedUntilMs > nowMs) {
+      const rem = Math.ceil((previewState.lockedUntilMs - nowMs) / 1000);
+      throw new Error(
+        `Too many failed PIN attempts. Wait ${rem} seconds before trying again.`,
+      );
+    }
     const secret = pinOrPassword.trim();
     const matched = operatorId
       ? previewState.operators.get(operatorId)
       : Array.from(previewState.operators.values()).find((o) => o.role === 'OWNER');
     if (!matched || matched.pinSecret !== secret) {
+      previewState.failedAttempts += 1;
+      if (previewState.failedAttempts >= 5) {
+        previewState.lockedUntilMs = nowMs + 30000;
+        previewState.failedAttempts = 0;
+        throw new Error(
+          'Too many failed PIN attempts. Wait 30 seconds before trying again.',
+        );
+      }
       throw new Error('Invalid PIN or password.');
     }
+    previewState.failedAttempts = 0;
+    previewState.lockedUntilMs = 0;
     return {
       id: matched.id,
       username: matched.username,

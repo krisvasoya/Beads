@@ -12,7 +12,7 @@ import { ExpensesPage } from '@/features/expenses/ExpensesPage';
 import { InvoicesPage } from '@/features/invoices/InvoicesPage';
 import { ProductsPage } from '@/features/products/ProductsPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
-import { useLocalAuthStatus, useShopProfile } from '@/features/billing/hooks';
+import { useIdleLockMinutes, useLocalAuthStatus, useShopProfile } from '@/features/billing/hooks';
 import { useLanguageStore } from '@/localization';
 import { useThemeStore } from '@/theme/themeStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
@@ -27,6 +27,7 @@ function ShayonaWorkspace() {
 
   const { data: profile = null } = useShopProfile(activeUserId);
   const { data: authStatus } = useLocalAuthStatus();
+  const { data: idleLockMinutes = 10 } = useIdleLockMinutes();
   const [printJob, setPrintJob] = useState<{ invoice: InvoiceDetailRecord; nonce: number } | null>(
     null,
   );
@@ -50,6 +51,33 @@ function ShayonaWorkspace() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [appLockEnabled, setLockState]);
+
+  useEffect(() => {
+    if (!appLockEnabled || showLockScreen || idleLockMinutes <= 0) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeoutMs = idleLockMinutes * 60 * 1000;
+
+    const resetIdleTimer = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        setLockState(true);
+      }, timeoutMs);
+    };
+
+    resetIdleTimer();
+    window.addEventListener('mousemove', resetIdleTimer, { passive: true });
+    window.addEventListener('keydown', resetIdleTimer);
+    window.addEventListener('mousedown', resetIdleTimer);
+    window.addEventListener('touchstart', resetIdleTimer, { passive: true });
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('mousemove', resetIdleTimer);
+      window.removeEventListener('keydown', resetIdleTimer);
+      window.removeEventListener('mousedown', resetIdleTimer);
+      window.removeEventListener('touchstart', resetIdleTimer);
+    };
+  }, [appLockEnabled, showLockScreen, idleLockMinutes, setLockState]);
 
   useEffect(() => {
     if (!printJob) return;

@@ -1,8 +1,8 @@
 {
   "name": "shayona-desktop",
   "private": true,
-  "version": "0.1.0",
-  "description": "Shayona Desktop — Retail & Wholesale Billing and Ledger Management for Windows",
+  "version": "1.0.0",
+  "description": "Shayona Enterprise — Retail & Wholesale Billing and Ledger Management for Windows",
   "type": "module",
   "scripts": {
     "dev": "vite",
