@@ -2,6 +2,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { isTauriRuntime } from './runtime';
 import { computeLineAmountPaise } from '@/domain/currency';
 import {
+  BackupDestinationInfo,
+  BackupHistoryRecord,
+  BackupInspection,
+  BackupRecordCounts,
+  BackupStatusSummary,
   BuyerDetail,
   BuyerInput,
   BuyerSummary,
@@ -12,16 +17,20 @@ import {
   CustomerSummary,
   DashboardSummary,
   DbStatusInfo,
+  DiscoveredBackupFile,
   ExpenseInput,
   ExpenseRecord,
   InvoiceDetailRecord,
   InvoiceFilters,
   InvoiceSummary,
+  LocalAuthStatus,
+  LocalOperatorInfo,
   PaymentRecord,
   ProductInput,
   ProductRecord,
   RecentPaymentRow,
   RecordPaymentInput,
+  RestoreResult,
   ShopProfile,
   UpdateShopProfileInput,
 } from '@/types/billing';
@@ -62,6 +71,10 @@ interface StoredCustomerRow {
   updatedAt: string;
 }
 
+interface StoredOperatorRow extends LocalOperatorInfo {
+  pinSecret: string;
+}
+
 interface PreviewState {
   profiles: Map<string, ShopProfile>;
   customers: Map<string, StoredCustomerRow>;
@@ -71,6 +84,10 @@ interface PreviewState {
   payments: Map<string, PaymentRecord>;
   expenses: Map<string, ExpenseRecord>;
   preferences: Map<string, string>;
+  operators: Map<string, StoredOperatorRow>;
+  appLockEnabled: boolean;
+  backupHistory: BackupHistoryRecord[];
+  backupFiles: Map<string, string>;
 }
 
 const previewState: PreviewState = {
@@ -82,6 +99,10 @@ const previewState: PreviewState = {
   payments: new Map(),
   expenses: new Map(),
   preferences: new Map(),
+  operators: new Map(),
+  appLockEnabled: false,
+  backupHistory: [],
+  backupFiles: new Map(),
 };
 
 export function resetPreviewStoreForTests(): void {
@@ -93,6 +114,167 @@ export function resetPreviewStoreForTests(): void {
   previewState.payments.clear();
   previewState.expenses.clear();
   previewState.preferences.clear();
+  previewState.operators.clear();
+  previewState.appLockEnabled = false;
+  previewState.backupHistory = [];
+  previewState.backupFiles.clear();
+}
+
+async function computeSha256Hex(text: string): Promise<string> {
+  const data = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+const BACKUP_FORMAT_V1 = 'shayona-desktop-backup-v1';
+const CURRENT_SCHEMA_V = 3;
+const DEFAULT_PREVIEW_DB_PATH = '%LOCALAPPDATA%\\ShayonaEnterprise\\shayona.db';
+const DEFAULT_PREVIEW_BACKUP_DIR = '%USERPROFILE%\\Documents\\Shayona Backups';
+
+function collectPreviewCounts(): BackupRecordCounts {
+  return {
+    profiles: previewState.profiles.size,
+    customers: previewState.customers.size,
+    buyers: previewState.buyers.size,
+    products: previewState.products.size,
+    invoices: previewState.invoices.size,
+    invoiceItems: Array.from(previewState.invoices.values()).reduce(
+      (s, i) => s + i.items.length,
+      0,
+    ),
+    payments: previewState.payments.size,
+    expenses: previewState.expenses.size,
+  };
+}
+
+interface PreviewBackupPayload {
+  profiles: ShopProfile[];
+  customers: StoredCustomerRow[];
+  buyers: StoredCustomerRow[];
+  products: ProductRecord[];
+  invoices: StoredInvoiceRow[];
+  payments: PaymentRecord[];
+  expenses: ExpenseRecord[];
+}
+
+interface PreviewBackupEnvelope {
+  formatVersion: string;
+  schemaVersion: number;
+  createdAt: string;
+  appVersion: string;
+  databaseEngine: string;
+  recordCounts: BackupRecordCounts;
+  checksumSha256: string;
+  payload: PreviewBackupPayload;
+}
+
+async function parseAndValidatePreviewBackup(
+  content: string,
+  filePath: string,
+): Promise<{ inspection: BackupInspection; envelope: PreviewBackupEnvelope | null }> {
+  const emptyCounts: BackupRecordCounts = {
+    profiles: 0,
+    customers: 0,
+    buyers: 0,
+    products: 0,
+    invoices: 0,
+    invoiceItems: 0,
+    payments: 0,
+    expenses: 0,
+  };
+  try {
+    const env = JSON.parse(content) as PreviewBackupEnvelope;
+    if (env.formatVersion !== BACKUP_FORMAT_V1) {
+      return {
+        inspection: {
+          valid: false,
+          filePath,
+          formatVersion: env.formatVersion ?? '',
+          schemaVersion: env.schemaVersion ?? 0,
+          createdAt: env.createdAt ?? '',
+          fileSizeBytes: content.length,
+          checksumSha256: env.checksumSha256 ?? '',
+          checksumMatch: false,
+          recordCounts: env.recordCounts ?? emptyCounts,
+          error: `Incompatible backup format version "${env.formatVersion ?? ''}".`,
+        },
+        envelope: null,
+      };
+    }
+    if (
+      typeof env.schemaVersion !== 'number' ||
+      env.schemaVersion < 1 ||
+      env.schemaVersion > CURRENT_SCHEMA_V
+    ) {
+      return {
+        inspection: {
+          valid: false,
+          filePath,
+          formatVersion: env.formatVersion,
+          schemaVersion: env.schemaVersion ?? 0,
+          createdAt: env.createdAt ?? '',
+          fileSizeBytes: content.length,
+          checksumSha256: env.checksumSha256 ?? '',
+          checksumMatch: false,
+          recordCounts: env.recordCounts ?? emptyCounts,
+          error: `Incompatible backup schema version v${env.schemaVersion}.`,
+        },
+        envelope: null,
+      };
+    }
+    const recomputed = await computeSha256Hex(JSON.stringify(env.payload));
+    if (recomputed !== env.checksumSha256) {
+      return {
+        inspection: {
+          valid: false,
+          filePath,
+          formatVersion: env.formatVersion,
+          schemaVersion: env.schemaVersion,
+          createdAt: env.createdAt,
+          fileSizeBytes: content.length,
+          checksumSha256: env.checksumSha256,
+          checksumMatch: false,
+          recordCounts: env.recordCounts ?? emptyCounts,
+          error:
+            'Backup integrity check failed: SHA-256 checksum mismatch (file may be corrupted or altered).',
+        },
+        envelope: null,
+      };
+    }
+    return {
+      inspection: {
+        valid: true,
+        filePath,
+        formatVersion: env.formatVersion,
+        schemaVersion: env.schemaVersion,
+        createdAt: env.createdAt,
+        fileSizeBytes: content.length,
+        checksumSha256: env.checksumSha256,
+        checksumMatch: true,
+        recordCounts: env.recordCounts,
+        error: null,
+      },
+      envelope: env,
+    };
+  } catch (e) {
+    return {
+      inspection: {
+        valid: false,
+        filePath,
+        formatVersion: '',
+        schemaVersion: 0,
+        createdAt: '',
+        fileSizeBytes: content.length,
+        checksumSha256: '',
+        checksumMatch: false,
+        recordCounts: emptyCounts,
+        error: `Invalid or corrupted backup file JSON: ${e instanceof Error ? e.message : String(e)}`,
+      },
+      envelope: null,
+    };
+  }
 }
 
 function nowIso(): string {
@@ -216,9 +398,12 @@ export const dbService = {
       return invoke<DbStatusInfo>('db_get_status');
     }
     return {
-      dbPath: 'in-memory-preview',
-      appliedMigrations: [1, 2],
+      dbPath: DEFAULT_PREVIEW_DB_PATH,
+      appliedMigrations: [1, 2, 3],
       foreignKeysEnabled: true,
+      integrityOk: true,
+      dbSizeBytes: 8192,
+      schemaVersion: 3,
     };
   },
 
@@ -1012,5 +1197,334 @@ export const dbService = {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(`shayona_pref_${key}`, value);
     }
+  },
+
+  // ============================================================================
+  // Phase 4 Local PIN Authentication & Operator Profiles
+  // ============================================================================
+
+  async authGetStatus(): Promise<LocalAuthStatus> {
+    if (isTauriRuntime()) {
+      return invoke<LocalAuthStatus>('auth_get_status');
+    }
+    const ops: LocalOperatorInfo[] = Array.from(previewState.operators.values()).map((o) => ({
+      id: o.id,
+      username: o.username,
+      displayName: o.displayName,
+      role: o.role,
+      createdAt: o.createdAt,
+    }));
+    const hasOwner = ops.some((o) => o.role === 'OWNER');
+    return {
+      appLockEnabled: previewState.appLockEnabled && hasOwner,
+      hasOwner,
+      operators: ops,
+    };
+  },
+
+  async authEnableLock(displayName: string, pinOrPassword: string): Promise<LocalAuthStatus> {
+    if (isTauriRuntime()) {
+      return invoke<LocalAuthStatus>('auth_enable_lock', { displayName, pinOrPassword });
+    }
+    const name = displayName.trim();
+    if (name.length < 2) throw new Error('Operator display name must be at least 2 characters.');
+    const secret = pinOrPassword.trim();
+    if (secret.length < 4) throw new Error('PIN / Password must be at least 4 characters.');
+    const existingOwner = Array.from(previewState.operators.values()).find(
+      (o) => o.role === 'OWNER',
+    );
+    const id = existingOwner?.id ?? makeUuid();
+    previewState.operators.set(id, {
+      id,
+      username: 'owner',
+      displayName: name,
+      role: 'OWNER',
+      pinSecret: secret,
+      createdAt: existingOwner?.createdAt ?? nowIso(),
+    });
+    previewState.appLockEnabled = true;
+    return this.authGetStatus();
+  },
+
+  async authDisableLock(ownerPin: string): Promise<LocalAuthStatus> {
+    if (isTauriRuntime()) {
+      return invoke<LocalAuthStatus>('auth_disable_lock', { ownerPin });
+    }
+    const owner = Array.from(previewState.operators.values()).find(
+      (o) => o.role === 'OWNER' && o.pinSecret === ownerPin.trim(),
+    );
+    if (!owner) throw new Error('Owner PIN / password verification failed.');
+    previewState.appLockEnabled = false;
+    return this.authGetStatus();
+  },
+
+  async authVerifyUnlock(
+    operatorId: string | null,
+    pinOrPassword: string,
+  ): Promise<LocalOperatorInfo> {
+    if (isTauriRuntime()) {
+      return invoke<LocalOperatorInfo>('auth_verify_unlock', { operatorId, pinOrPassword });
+    }
+    if (!previewState.appLockEnabled) {
+      return {
+        id: 'local-owner-default',
+        username: 'owner',
+        displayName: 'Shop Owner',
+        role: 'OWNER',
+        createdAt: nowIso(),
+      };
+    }
+    const secret = pinOrPassword.trim();
+    const matched = operatorId
+      ? previewState.operators.get(operatorId)
+      : Array.from(previewState.operators.values()).find((o) => o.role === 'OWNER');
+    if (!matched || matched.pinSecret !== secret) {
+      throw new Error('Invalid PIN or password.');
+    }
+    return {
+      id: matched.id,
+      username: matched.username,
+      displayName: matched.displayName,
+      role: matched.role,
+      createdAt: matched.createdAt,
+    };
+  },
+
+  async authCreateOperator(
+    ownerPin: string,
+    displayName: string,
+    role: 'OWNER' | 'STAFF',
+    pinOrPassword: string,
+  ): Promise<LocalAuthStatus> {
+    if (isTauriRuntime()) {
+      return invoke<LocalAuthStatus>('auth_create_operator', {
+        ownerPin,
+        displayName,
+        role,
+        pinOrPassword,
+      });
+    }
+    const owner = Array.from(previewState.operators.values()).find(
+      (o) => o.role === 'OWNER' && o.pinSecret === ownerPin.trim(),
+    );
+    if (!owner) throw new Error('Owner PIN / password verification failed.');
+    const id = makeUuid();
+    previewState.operators.set(id, {
+      id,
+      username: `${displayName.trim().toLowerCase().replace(/\s+/g, '-')}-${id.slice(0, 4)}`,
+      displayName: displayName.trim(),
+      role,
+      pinSecret: pinOrPassword.trim(),
+      createdAt: nowIso(),
+    });
+    return this.authGetStatus();
+  },
+
+  async authDeleteOperator(ownerPin: string, operatorId: string): Promise<LocalAuthStatus> {
+    if (isTauriRuntime()) {
+      return invoke<LocalAuthStatus>('auth_delete_operator', { ownerPin, operatorId });
+    }
+    const owner = Array.from(previewState.operators.values()).find(
+      (o) => o.role === 'OWNER' && o.pinSecret === ownerPin.trim(),
+    );
+    if (!owner) throw new Error('Owner PIN / password verification failed.');
+    const target = previewState.operators.get(operatorId);
+    if (!target) throw new Error('Operator not found.');
+    const ownerCount = Array.from(previewState.operators.values()).filter(
+      (o) => o.role === 'OWNER',
+    ).length;
+    if (target.role === 'OWNER' && ownerCount <= 1) {
+      throw new Error('Cannot remove the primary Owner profile while App Lock is active.');
+    }
+    previewState.operators.delete(operatorId);
+    return this.authGetStatus();
+  },
+
+  // ============================================================================
+  // Phase 4 Local Backup & Restore System
+  // ============================================================================
+
+  async backupGetStatus(): Promise<BackupStatusSummary> {
+    if (isTauriRuntime()) {
+      return invoke<BackupStatusSummary>('backup_get_status');
+    }
+    const last =
+      previewState.backupHistory.find((h) => h.verified && h.status === 'VERIFIED') ?? null;
+    const hasRows =
+      previewState.customers.size + previewState.invoices.size + previewState.expenses.size > 0;
+    return {
+      dbPath: DEFAULT_PREVIEW_DB_PATH,
+      defaultBackupDir: DEFAULT_PREVIEW_BACKUP_DIR,
+      lastSuccessfulBackup: last,
+      totalVerifiedBackups: previewState.backupHistory.filter((h) => h.verified).length,
+      backupReminderDue: !last && hasRows,
+      integrityOk: true,
+      dbSizeBytes: 8192,
+      schemaVersion: CURRENT_SCHEMA_V,
+    };
+  },
+
+  async backupListDestinations(): Promise<BackupDestinationInfo[]> {
+    if (isTauriRuntime()) {
+      return invoke<BackupDestinationInfo[]>('backup_list_destinations');
+    }
+    return [
+      {
+        label: 'Documents (Shayona Backups)',
+        path: DEFAULT_PREVIEW_BACKUP_DIR,
+        destinationType: 'DEFAULT_DOCUMENTS',
+        isRemovable: false,
+        writable: true,
+      },
+    ];
+  },
+
+  async backupListHistory(): Promise<BackupHistoryRecord[]> {
+    if (isTauriRuntime()) {
+      return invoke<BackupHistoryRecord[]>('backup_list_history');
+    }
+    return [...previewState.backupHistory];
+  },
+
+  async backupScanAvailable(): Promise<DiscoveredBackupFile[]> {
+    if (isTauriRuntime()) {
+      return invoke<DiscoveredBackupFile[]>('backup_scan_available');
+    }
+    const items: DiscoveredBackupFile[] = [];
+    for (const [filePath, content] of previewState.backupFiles.entries()) {
+      const { inspection } = await parseAndValidatePreviewBackup(content, filePath);
+      items.push({
+        filePath,
+        fileName: filePath.split('\\').pop() ?? filePath,
+        destinationType: 'DEFAULT_DOCUMENTS',
+        fileSizeBytes: inspection.fileSizeBytes,
+        createdAt: inspection.createdAt,
+        valid: inspection.valid,
+        error: inspection.error,
+      });
+    }
+    return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  },
+
+  async backupCreate(
+    destinationDir?: string | null,
+    triggerType: string = 'MANUAL',
+  ): Promise<BackupHistoryRecord> {
+    if (isTauriRuntime()) {
+      return invoke<BackupHistoryRecord>('backup_create', {
+        destinationDir: destinationDir ?? null,
+      });
+    }
+    const targetDir = cleanOpt(destinationDir) ?? DEFAULT_PREVIEW_BACKUP_DIR;
+    if (/^[Q-Z]:\\/i.test(targetDir)) {
+      throw new Error(
+        `Drive "${targetDir.slice(0, 2)}" is disconnected or unavailable. Your shop database remains safe on local storage.`,
+      );
+    }
+    const payload: PreviewBackupPayload = {
+      profiles: Array.from(previewState.profiles.values()),
+      customers: Array.from(previewState.customers.values()),
+      buyers: Array.from(previewState.buyers.values()),
+      products: Array.from(previewState.products.values()),
+      invoices: Array.from(previewState.invoices.values()),
+      payments: Array.from(previewState.payments.values()),
+      expenses: Array.from(previewState.expenses.values()),
+    };
+    const checksumSha256 = await computeSha256Hex(JSON.stringify(payload));
+    const createdAt = nowIso();
+    const recordCounts = collectPreviewCounts();
+    const envelope: PreviewBackupEnvelope = {
+      formatVersion: BACKUP_FORMAT_V1,
+      schemaVersion: CURRENT_SCHEMA_V,
+      createdAt,
+      appVersion: '0.1.0',
+      databaseEngine: 'sqlite3',
+      recordCounts,
+      checksumSha256,
+      payload,
+    };
+    const content = JSON.stringify(envelope, null, 2);
+    const id = makeUuid();
+    const prefix = triggerType === 'PRE_RESTORE' ? 'pre-restore' : 'manual';
+    const backupPath = `${targetDir}\\shayona-${prefix}-${id.slice(0, 8)}.shayonabackup`;
+    previewState.backupFiles.set(backupPath, content);
+    const rec: BackupHistoryRecord = {
+      id,
+      backupPath,
+      destinationType: targetDir === DEFAULT_PREVIEW_BACKUP_DIR ? 'DEFAULT_DOCUMENTS' : 'CUSTOM_FOLDER',
+      triggerType,
+      formatVersion: BACKUP_FORMAT_V1,
+      fileSizeBytes: content.length,
+      sha256Hex: checksumSha256,
+      schemaVersion: CURRENT_SCHEMA_V,
+      verified: true,
+      status: 'VERIFIED',
+      errorMessage: null,
+      createdAt,
+    };
+    previewState.backupHistory.unshift(rec);
+    return rec;
+  },
+
+  async backupInspectFile(filePath: string): Promise<BackupInspection> {
+    if (isTauriRuntime()) {
+      return invoke<BackupInspection>('backup_inspect_file', { filePath });
+    }
+    const content = previewState.backupFiles.get(filePath);
+    if (!content) {
+      return {
+        valid: false,
+        filePath,
+        formatVersion: '',
+        schemaVersion: 0,
+        createdAt: '',
+        fileSizeBytes: 0,
+        checksumSha256: '',
+        checksumMatch: false,
+        recordCounts: collectPreviewCounts(),
+        error: `Backup file not found: ${filePath}`,
+      };
+    }
+    return (await parseAndValidatePreviewBackup(content, filePath)).inspection;
+  },
+
+  async backupInspectContent(fileName: string, content: string): Promise<BackupInspection> {
+    if (isTauriRuntime()) {
+      return invoke<BackupInspection>('backup_inspect_content', { fileName, content });
+    }
+    return (await parseAndValidatePreviewBackup(content, fileName)).inspection;
+  },
+
+  async backupRestoreFile(filePath: string): Promise<RestoreResult> {
+    if (isTauriRuntime()) {
+      return invoke<RestoreResult>('backup_restore_file', { filePath });
+    }
+    const content = previewState.backupFiles.get(filePath);
+    if (!content) throw new Error(`Backup file not found: ${filePath}`);
+    return this.backupRestoreContent(filePath, content);
+  },
+
+  async backupRestoreContent(fileName: string, content: string): Promise<RestoreResult> {
+    if (isTauriRuntime()) {
+      return invoke<RestoreResult>('backup_restore_content', { fileName, content });
+    }
+    const { inspection, envelope } = await parseAndValidatePreviewBackup(content, fileName);
+    if (!inspection.valid || !envelope) {
+      throw new Error(inspection.error ?? 'Backup validation failed.');
+    }
+    const safety = await this.backupCreate(DEFAULT_PREVIEW_BACKUP_DIR, 'PRE_RESTORE');
+    previewState.profiles = new Map(envelope.payload.profiles.map((x) => [x.id, x]));
+    previewState.customers = new Map(envelope.payload.customers.map((x) => [x.id, x]));
+    previewState.buyers = new Map(envelope.payload.buyers.map((x) => [x.id, x]));
+    previewState.products = new Map(envelope.payload.products.map((x) => [x.id, x]));
+    previewState.invoices = new Map(envelope.payload.invoices.map((x) => [x.id, x]));
+    previewState.payments = new Map(envelope.payload.payments.map((x) => [x.id, x]));
+    previewState.expenses = new Map(envelope.payload.expenses.map((x) => [x.id, x]));
+    return {
+      preRestoreBackupPath: safety.backupPath,
+      restoredCounts: envelope.recordCounts,
+      integrityOk: true,
+      restoredAt: nowIso(),
+    };
   },
 };

@@ -178,6 +178,9 @@ pub struct DbStatusInfo {
     pub db_path: String,
     pub applied_migrations: Vec<i64>,
     pub foreign_keys_enabled: bool,
+    pub integrity_ok: bool,
+    pub db_size_bytes: u64,
+    pub schema_version: i64,
 }
 
 // ==============================================================================
@@ -471,24 +474,10 @@ pub fn create_customer(
 
     tx.execute(
         "INSERT INTO customers (id, user_id, name, phone, address, created_at, updated_at, sync_status, deleted_locally)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'PENDING_CREATE', 0)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'LOCAL_ONLY', 0)",
         params![id, uid, name, phone, address, now, now],
     )
     .map_err(|e| format!("Failed to insert customer: {e}"))?;
-
-    let payload = serde_json::json!({
-        "name": name,
-        "phone": phone,
-        "address": address,
-    })
-    .to_string();
-
-    tx.execute(
-        "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-         VALUES (?1, ?2, 'CUSTOMER', ?3, 'CREATE', ?4, 'PENDING', 0, ?5)",
-        params![Uuid::new_v4().to_string(), uid, id, payload, now],
-    )
-    .map_err(|e| format!("Failed to enqueue customer outbox: {e}"))?;
 
     tx.commit()
         .map_err(|e| format!("Failed to commit customer transaction: {e}"))?;
@@ -530,8 +519,7 @@ pub fn update_customer(
     let rows_affected = tx
         .execute(
             "UPDATE customers
-             SET name = ?1, phone = ?2, address = ?3, updated_at = ?4,
-                 sync_status = CASE WHEN sync_status = 'PENDING_CREATE' THEN 'PENDING_CREATE' ELSE 'PENDING_UPDATE' END
+             SET name = ?1, phone = ?2, address = ?3, updated_at = ?4, sync_status = 'LOCAL_ONLY'
              WHERE id = ?5 AND user_id = ?6 AND deleted_locally = 0",
             params![name, phone, address, now, customer_id, uid],
         )
@@ -540,20 +528,6 @@ pub fn update_customer(
     if rows_affected == 0 {
         return Err("Customer not found.".to_string());
     }
-
-    let payload = serde_json::json!({
-        "name": name,
-        "phone": phone,
-        "address": address,
-    })
-    .to_string();
-
-    tx.execute(
-        "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-         VALUES (?1, ?2, 'CUSTOMER', ?3, 'UPDATE', ?4, 'PENDING', 0, ?5)",
-        params![Uuid::new_v4().to_string(), uid, customer_id, payload, now],
-    )
-    .map_err(|e| format!("Failed to enqueue customer update: {e}"))?;
 
     tx.commit()
         .map_err(|e| format!("Failed to commit customer update: {e}"))?;
@@ -611,18 +585,11 @@ pub fn delete_customer(conn: &mut Connection, user_id: &str, customer_id: &str) 
 
     let now = Utc::now().to_rfc3339();
     tx.execute(
-        "UPDATE customers SET deleted_locally = 1, sync_status = 'PENDING_DELETE', updated_at = ?1
+        "UPDATE customers SET deleted_locally = 1, sync_status = 'LOCAL_ONLY', updated_at = ?1
          WHERE id = ?2 AND user_id = ?3",
         params![now, customer_id, uid],
     )
     .map_err(|e| format!("Failed to delete customer: {e}"))?;
-
-    tx.execute(
-        "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-         VALUES (?1, ?2, 'CUSTOMER', ?3, 'DELETE', NULL, 'PENDING', 0, ?4)",
-        params![Uuid::new_v4().to_string(), uid, customer_id, now],
-    )
-    .map_err(|e| format!("Failed to enqueue customer delete: {e}"))?;
 
     tx.commit()
         .map_err(|e| format!("Failed to commit customer deletion: {e}"))?;
@@ -1050,7 +1017,6 @@ pub fn create_invoice(
         return Err("Invalid party type. Expected CUSTOMER or BUYER.".to_string());
     }
 
-    let mut created_walk_in: Option<(String, String, Option<String>)> = None;
     let resolved_party_id = if requested_party_type == "BUYER" {
         let bid = clean_optional(input.party_id)
             .ok_or_else(|| "Please select a buyer for a buyer invoice.".to_string())?;
@@ -1101,29 +1067,13 @@ pub fn create_invoice(
             let new_cid = Uuid::new_v4().to_string();
             tx.execute(
                 "INSERT INTO customers (id, user_id, name, phone, address, created_at, updated_at, sync_status, deleted_locally)
-                 VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, 'PENDING_CREATE', 0)",
+                 VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, 'LOCAL_ONLY', 0)",
                 params![new_cid, uid, walk_in_name, walk_in_phone, now, now],
             )
             .map_err(|e| format!("Failed to create walk-in customer: {e}"))?;
-            created_walk_in = Some((new_cid.clone(), walk_in_name, walk_in_phone));
             new_cid
         }
     };
-
-    if let Some((ref cid, ref cname, ref cphone)) = created_walk_in {
-        let cust_payload = serde_json::json!({
-            "name": cname,
-            "phone": cphone,
-            "address": serde_json::Value::Null,
-        })
-        .to_string();
-        tx.execute(
-            "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-             VALUES (?1, ?2, 'CUSTOMER', ?3, 'CREATE', ?4, 'PENDING', 0, ?5)",
-            params![Uuid::new_v4().to_string(), uid, cid, cust_payload, now],
-        )
-        .map_err(|e| format!("Failed to enqueue walk-in customer: {e}"))?;
-    }
 
     // Insert invoice header
     tx.execute(
@@ -1131,7 +1081,7 @@ pub fn create_invoice(
            id, user_id, invoice_number, party_type, party_id, invoice_date,
            total_amount, paid_amount, remaining_amount, notes, pdf_path,
            created_at, updated_at, sync_status, deleted_locally
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, 'PENDING_CREATE', 0)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, ?12, 'LOCAL_ONLY', 0)",
         params![
             invoice_id,
             uid,
@@ -1156,7 +1106,6 @@ pub fn create_invoice(
     })?;
 
     // Insert invoice line items
-    let mut items_json = Vec::with_capacity(computed_items.len());
     for (item_id, item_name, qty, rate, amount) in &computed_items {
         tx.execute(
             "INSERT INTO invoice_items (id, invoice_id, user_id, item_name, quantity, rate, amount, created_at)
@@ -1164,37 +1113,7 @@ pub fn create_invoice(
             params![item_id, invoice_id, uid, item_name, qty, rate, amount, now],
         )
         .map_err(|e| format!("Failed to insert invoice item: {e}"))?;
-
-        items_json.push(serde_json::json!({
-            "id": item_id,
-            "invoice_id": invoice_id,
-            "item_name": item_name,
-            "quantity": qty,
-            "rate": rate,
-            "amount": amount,
-            "created_at": now,
-        }));
     }
-
-    let inv_payload = serde_json::json!({
-        "invoice_number": invoice_number,
-        "party_type": requested_party_type,
-        "party_id": resolved_party_id,
-        "invoice_date": invoice_date,
-        "total_amount": total_amount,
-        "paid_amount": input.paid_amount,
-        "remaining_amount": remaining_amount,
-        "notes": notes,
-        "items": items_json,
-    })
-    .to_string();
-
-    tx.execute(
-        "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-         VALUES (?1, ?2, 'INVOICE', ?3, 'CREATE', ?4, 'PENDING', 0, ?5)",
-        params![Uuid::new_v4().to_string(), uid, invoice_id, inv_payload, now],
-    )
-    .map_err(|e| format!("Failed to enqueue invoice outbox: {e}"))?;
 
     // Record initial payment as an individual immutable payment event in the same transaction
     if input.paid_amount > 0 {
@@ -1202,7 +1121,7 @@ pub fn create_invoice(
         let payment_note = "Initial payment at billing".to_string();
         tx.execute(
             "INSERT INTO payments (id, user_id, invoice_id, amount, payment_date, notes, created_at, updated_at, sync_status, deleted_locally)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'PENDING_CREATE', 0)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'LOCAL_ONLY', 0)",
             params![
                 payment_id,
                 uid,
@@ -1215,23 +1134,6 @@ pub fn create_invoice(
             ],
         )
         .map_err(|e| format!("Failed to record initial payment: {e}"))?;
-
-        let pay_payload = serde_json::json!({
-            "id": payment_id,
-            "user_id": uid,
-            "invoice_id": invoice_id,
-            "amount": input.paid_amount,
-            "payment_date": invoice_date,
-            "notes": payment_note,
-        })
-        .to_string();
-
-        tx.execute(
-            "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-             VALUES (?1, ?2, 'PAYMENT', ?3, 'CREATE', ?4, 'PENDING', 0, ?5)",
-            params![Uuid::new_v4().to_string(), uid, payment_id, pay_payload, now],
-        )
-        .map_err(|e| format!("Failed to enqueue payment outbox: {e}"))?;
     }
 
     tx.commit()
@@ -1270,6 +1172,9 @@ pub fn db_get_status(state: State<'_, DbState>) -> Result<DbStatusInfo, String> 
     let fk: i64 = conn
         .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
         .map_err(|e| format!("Failed to read foreign_keys pragma: {e}"))?;
+    let quick_check: String = conn
+        .query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))
+        .map_err(|e| format!("Failed to run integrity_check: {e}"))?;
     let mut stmt = conn
         .prepare("SELECT version FROM schema_migrations ORDER BY version ASC")
         .map_err(|e| format!("Failed to read schema_migrations: {e}"))?;
@@ -1278,11 +1183,16 @@ pub fn db_get_status(state: State<'_, DbState>) -> Result<DbStatusInfo, String> 
         .map_err(|e| format!("Failed to query migrations: {e}"))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("Failed to collect migrations: {e}"))?;
+    let schema_version = versions.last().copied().unwrap_or(0);
+    let db_size_bytes = std::fs::metadata(&state.db_path).map(|m| m.len()).unwrap_or(0);
 
     Ok(DbStatusInfo {
         db_path: state.db_path.to_string_lossy().to_string(),
         applied_migrations: versions,
         foreign_keys_enabled: fk == 1,
+        integrity_ok: quick_check.eq_ignore_ascii_case("ok"),
+        db_size_bytes,
+        schema_version,
     })
 }
 
@@ -1462,7 +1372,7 @@ mod tests {
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(count, 2);
+        assert_eq!(count, 3);
     }
 
     #[test]

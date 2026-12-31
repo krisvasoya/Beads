@@ -172,7 +172,74 @@ CREATE INDEX IF NOT EXISTS idx_sqlite_products_user_name
   ON products(user_id, deleted_locally, name);
 "#,
     },
+    Migration {
+        version: 3,
+        name: "003_local_first_auth_and_backups",
+        sql: r#"
+-- Permanent 100% local-first architecture:
+-- 1) Drop unused cloud sync outbox queue table.
+DROP TABLE IF EXISTS sync_outbox;
+
+-- 2) Local application PIN/password operators (salted PBKDF2-HMAC-SHA256, never plaintext).
+CREATE TABLE IF NOT EXISTS local_operators (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL CHECK (length(trim(display_name)) > 0),
+  role TEXT NOT NULL DEFAULT 'OWNER' CHECK (role IN ('OWNER', 'STAFF')),
+  pin_salt TEXT NOT NULL,
+  pin_hash TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- 3) Local backup verification and audit history.
+CREATE TABLE IF NOT EXISTS backup_history (
+  id TEXT PRIMARY KEY,
+  backup_path TEXT NOT NULL,
+  destination_type TEXT NOT NULL CHECK (destination_type IN ('DEFAULT_DOCUMENTS', 'CUSTOM_FOLDER', 'EXTERNAL_DRIVE')),
+  trigger_type TEXT NOT NULL CHECK (trigger_type IN ('AUTO_PERIODIC', 'PRE_MIGRATION', 'PRE_RESTORE', 'MANUAL')),
+  format_version TEXT NOT NULL,
+  file_size_bytes INTEGER NOT NULL DEFAULT 0,
+  sha256_hex TEXT NOT NULL DEFAULT '',
+  schema_version INTEGER NOT NULL DEFAULT 0,
+  verified INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL CHECK (status IN ('VERIFIED', 'FAILED')),
+  error_message TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sqlite_backup_history_date
+  ON backup_history(created_at DESC);
+"#,
+    },
 ];
+
+pub const CURRENT_SCHEMA_VERSION: i64 = 3;
+
+pub fn has_pending_migrations(conn: &Connection) -> Result<(bool, i64), String> {
+    let table_exists: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("Failed to check schema_migrations: {e}"))?;
+
+    if table_exists == 0 {
+        return Ok((true, 0));
+    }
+
+    let current: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("Failed to read current schema version: {e}"))?;
+
+    let has_pending = MIGRATIONS.iter().any(|m| m.version > current);
+    Ok((has_pending, current))
+}
 
 pub fn apply_migrations(conn: &mut Connection) -> Result<(), String> {
     conn.execute_batch(

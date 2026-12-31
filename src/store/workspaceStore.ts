@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { DEFAULT_LOCAL_USER_ID } from '@/services/db.service';
-import { PartyType } from '@/types/billing';
+import { LocalOperatorInfo, PartyType } from '@/types/billing';
 
 export type ActiveRoute =
   | 'dashboard'
@@ -10,17 +10,21 @@ export type ActiveRoute =
   | 'buyers'
   | 'products'
   | 'expenses'
+  | 'backups'
   | 'settings';
 
 interface WorkspaceState {
   activeUserId: string;
   activeRoute: ActiveRoute;
+  isLocked: boolean;
+  activeOperator: LocalOperatorInfo | null;
   selectedCustomerId: string | null;
   selectedBuyerId: string | null;
   selectedInvoiceId: string | null;
   preselectedBillingPartyType: PartyType;
   preselectedBillingPartyId: string | null;
   setActiveRoute: (route: ActiveRoute) => void;
+  setLockState: (locked: boolean, operator?: LocalOperatorInfo | null) => void;
   openCustomerDetail: (customerId: string) => void;
   closeCustomerDetail: () => void;
   openBuyerDetail: (buyerId: string) => void;
@@ -35,6 +39,8 @@ interface WorkspaceState {
 export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   activeUserId: DEFAULT_LOCAL_USER_ID,
   activeRoute: 'dashboard',
+  isLocked: false,
+  activeOperator: null,
   selectedCustomerId: null,
   selectedBuyerId: null,
   selectedInvoiceId: null,
@@ -46,6 +52,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       selectedCustomerId: null,
       selectedBuyerId: null,
       selectedInvoiceId: null,
+    }),
+  setLockState: (locked, operator = null) =>
+    set({
+      isLocked: locked,
+      activeOperator: locked ? null : operator,
     }),
   openCustomerDetail: (customerId) =>
     set({ activeRoute: 'customers', selectedCustomerId: customerId, selectedBuyerId: null }),

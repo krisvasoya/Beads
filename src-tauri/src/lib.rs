@@ -32,15 +32,22 @@ fn get_app_runtime_info() -> AppRuntimeInfo {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let data_dir = app
+            let db_path = db::backup::resolve_primary_db_path()?;
+            let default_backup_dir = db::backup::resolve_default_backup_dir();
+            let legacy_db_path = app
                 .path()
                 .app_local_data_dir()
-                .map_err(|e| format!("Failed to resolve app local data directory: {e}"))?;
-            let db_path = data_dir.join("shayona.db");
-            let conn = db::open_and_initialize(&db_path)?;
+                .ok()
+                .map(|dir| dir.join("shayona.db"));
+            let conn = db::open_and_initialize_with_paths(
+                &db_path,
+                &default_backup_dir,
+                legacy_db_path.as_deref(),
+            )?;
             app.manage(db::DbState {
                 conn: std::sync::Mutex::new(conn),
                 db_path,
+                default_backup_dir,
             });
             Ok(())
         })
@@ -75,6 +82,22 @@ pub fn run() {
             db::ledger::db_update_expense,
             db::ledger::db_delete_expense,
             db::ledger::db_get_dashboard_summary,
+            db::auth_local::auth_get_status,
+            db::auth_local::auth_enable_lock,
+            db::auth_local::auth_disable_lock,
+            db::auth_local::auth_verify_unlock,
+            db::auth_local::auth_create_operator,
+            db::auth_local::auth_change_pin,
+            db::auth_local::auth_delete_operator,
+            db::backup::backup_get_status,
+            db::backup::backup_list_destinations,
+            db::backup::backup_list_history,
+            db::backup::backup_scan_available,
+            db::backup::backup_create,
+            db::backup::backup_inspect_file,
+            db::backup::backup_inspect_content,
+            db::backup::backup_restore_file,
+            db::backup::backup_restore_content,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Shayona Desktop");

@@ -4,7 +4,9 @@ import {
   Database,
   FileText,
   Globe,
+  HardDrive,
   LayoutDashboard,
+  Lock,
   Monitor,
   Moon,
   Package,
@@ -22,14 +24,17 @@ import { ShopProfile } from '@/types/billing';
 
 interface DesktopShellProps {
   profile: ShopProfile | null;
+  appLockEnabled: boolean;
   children: ReactNode;
 }
 
-export function DesktopShell({ profile, children }: DesktopShellProps) {
+export function DesktopShell({ profile, appLockEnabled, children }: DesktopShellProps) {
   const { t, language, setLanguage } = useLanguage();
   const { themeMode, setThemeMode } = useThemeStore();
   const activeRoute = useWorkspaceStore((s) => s.activeRoute);
   const setActiveRoute = useWorkspaceStore((s) => s.setActiveRoute);
+  const activeOperator = useWorkspaceStore((s) => s.activeOperator);
+  const setLockState = useWorkspaceStore((s) => s.setLockState);
 
   const navItems: { id: ActiveRoute; label: string; icon: typeof ReceiptText }[] = [
     { id: 'dashboard', label: t.nav.dashboard, icon: LayoutDashboard },
@@ -39,6 +44,7 @@ export function DesktopShell({ profile, children }: DesktopShellProps) {
     { id: 'buyers', label: t.nav.buyers, icon: Building2 },
     { id: 'products', label: t.nav.products, icon: Package },
     { id: 'expenses', label: t.nav.expenses, icon: Wallet },
+    { id: 'backups', label: t.nav.backups, icon: HardDrive },
     { id: 'settings', label: t.nav.shopSettings, icon: Settings },
   ];
 
@@ -86,7 +92,7 @@ export function DesktopShell({ profile, children }: DesktopShellProps) {
         </nav>
 
         <div className="border-t border-[var(--shayona-border)] px-4 py-3 text-[11px] text-[var(--shayona-text-muted)]">
-          Shayona Desktop · Phase 3
+          Shayona Desktop · Local-First
         </div>
       </aside>
 
@@ -166,6 +172,20 @@ export function DesktopShell({ profile, children }: DesktopShellProps) {
                 <Monitor className="h-3.5 w-3.5" />
               </button>
             </div>
+
+            {appLockEnabled && (
+              <button
+                type="button"
+                onClick={() => setLockState(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] px-2.5 py-1.5 text-xs font-semibold hover:opacity-90"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                <span>
+                  {activeOperator ? `${activeOperator.displayName} · ` : ''}
+                  {t.nav.lockApp}
+                </span>
+              </button>
+            )}
           </div>
         </header>
 

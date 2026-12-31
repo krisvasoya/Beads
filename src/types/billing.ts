@@ -238,4 +238,96 @@ export interface DbStatusInfo {
   dbPath: string;
   appliedMigrations: number[];
   foreignKeysEnabled: boolean;
+  integrityOk: boolean;
+  dbSizeBytes: number;
+  schemaVersion: number;
+}
+
+export interface LocalOperatorInfo {
+  id: string;
+  username: string;
+  displayName: string;
+  role: 'OWNER' | 'STAFF';
+  createdAt: string;
+}
+
+export interface LocalAuthStatus {
+  appLockEnabled: boolean;
+  hasOwner: boolean;
+  operators: LocalOperatorInfo[];
+}
+
+export interface BackupRecordCounts {
+  profiles: number;
+  customers: number;
+  buyers: number;
+  products: number;
+  invoices: number;
+  invoiceItems: number;
+  payments: number;
+  expenses: number;
+}
+
+export interface BackupDestinationInfo {
+  label: string;
+  path: string;
+  destinationType: string;
+  isRemovable: boolean;
+  writable: boolean;
+}
+
+export interface BackupHistoryRecord {
+  id: string;
+  backupPath: string;
+  destinationType: string;
+  triggerType: string;
+  formatVersion: string;
+  fileSizeBytes: number;
+  sha256Hex: string;
+  schemaVersion: number;
+  verified: boolean;
+  status: string;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
+export interface BackupInspection {
+  valid: boolean;
+  filePath: string;
+  formatVersion: string;
+  schemaVersion: number;
+  createdAt: string;
+  fileSizeBytes: number;
+  checksumSha256: string;
+  checksumMatch: boolean;
+  recordCounts: BackupRecordCounts;
+  error: string | null;
+}
+
+export interface BackupStatusSummary {
+  dbPath: string;
+  defaultBackupDir: string;
+  lastSuccessfulBackup: BackupHistoryRecord | null;
+  totalVerifiedBackups: number;
+  backupReminderDue: boolean;
+  integrityOk: boolean;
+  dbSizeBytes: number;
+  schemaVersion: number;
+}
+
+export interface RestoreResult {
+  preRestoreBackupPath: string;
+  restoredCounts: BackupRecordCounts;
+  integrityOk: boolean;
+  restoredAt: string;
+}
+
+export interface DiscoveredBackupFile {
+  filePath: string;
+  fileName: string;
+  destinationType: string;
+  fileSizeBytes: number;
+  createdAt: string;
+  valid: boolean;
+  error: string | null;
 }

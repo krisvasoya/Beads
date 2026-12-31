@@ -12,7 +12,7 @@ import {
   isValidIndianMobile,
   normalizePhoneE164,
 } from '@/domain/phone';
-import { getClientEnvironmentStatus } from '@/domain/environment';
+import { getLocalRuntimeEnvironment } from '@/domain/environment';
 import { buildPrintableInvoiceModel } from '@/domain/invoicePrint';
 import { formatLocalDate, getDateRange, formatMonthKey } from '@/domain/dateUtils';
 import { buyerFormSchema, expenseFormSchema, recordPaymentSchema } from '@/domain/validation';
@@ -55,20 +55,13 @@ describe('Phase 2 Financial Arithmetic & Domain Utilities', () => {
     );
   });
 
-  it('rejects missing or service_role environment config', () => {
-    expect(getClientEnvironmentStatus({}).isConfigured).toBe(false);
-    expect(
-      getClientEnvironmentStatus({
-        VITE_SUPABASE_URL: 'https://example.supabase.co',
-        VITE_SUPABASE_ANON_KEY: 'service_role_leak',
-      }).isConfigured,
-    ).toBe(false);
-    expect(
-      getClientEnvironmentStatus({
-        VITE_SUPABASE_URL: 'https://example.supabase.co',
-        VITE_SUPABASE_ANON_KEY: 'sb_publishable_valid',
-      }).isConfigured,
-    ).toBe(true);
+  it('reports 100% local offline runtime without any cloud dependency', () => {
+    expect(getLocalRuntimeEnvironment()).toEqual({
+      mode: 'local-only',
+      cloudSyncEnabled: false,
+      requiresInternet: false,
+      storageEngine: 'sqlite',
+    });
   });
 });
 
@@ -220,6 +213,9 @@ describe('Phase 3 Domain Utilities, Buyer Isolation, Payments & Expenses', () =>
       'payments',
       'buyers',
       'expenses',
+      'backups',
+      'security',
+      'settings',
       'common',
     ] as const) {
       expect(Object.keys(translations.gu[section]).sort()).toEqual(

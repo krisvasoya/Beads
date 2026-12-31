@@ -435,24 +435,10 @@ pub fn create_buyer(
 
     tx.execute(
         "INSERT INTO buyers (id, user_id, name, phone, address, created_at, updated_at, sync_status, deleted_locally)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'PENDING_CREATE', 0)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'LOCAL_ONLY', 0)",
         params![id, uid, name, phone, address, now, now],
     )
     .map_err(|e| format!("Failed to create buyer: {e}"))?;
-
-    let payload = serde_json::json!({
-        "name": name,
-        "phone": phone,
-        "address": address,
-    })
-    .to_string();
-
-    tx.execute(
-        "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-         VALUES (?1, ?2, 'BUYER', ?3, 'CREATE', ?4, 'PENDING', 0, ?5)",
-        params![Uuid::new_v4().to_string(), uid, id, payload, now],
-    )
-    .map_err(|e| format!("Failed to enqueue buyer sync operation: {e}"))?;
 
     tx.commit()
         .map_err(|e| format!("Failed to commit buyer transaction: {e}"))?;
@@ -494,8 +480,7 @@ pub fn update_buyer(
     let rows_affected = tx
         .execute(
             "UPDATE buyers
-             SET name = ?1, phone = ?2, address = ?3, updated_at = ?4,
-                 sync_status = CASE WHEN sync_status = 'PENDING_CREATE' THEN 'PENDING_CREATE' ELSE 'PENDING_UPDATE' END
+             SET name = ?1, phone = ?2, address = ?3, updated_at = ?4, sync_status = 'LOCAL_ONLY'
              WHERE id = ?5 AND user_id = ?6 AND deleted_locally = 0",
             params![name, phone, address, now, buyer_id, uid],
         )
@@ -504,20 +489,6 @@ pub fn update_buyer(
     if rows_affected == 0 {
         return Err("Buyer not found.".to_string());
     }
-
-    let payload = serde_json::json!({
-        "name": name,
-        "phone": phone,
-        "address": address,
-    })
-    .to_string();
-
-    tx.execute(
-        "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-         VALUES (?1, ?2, 'BUYER', ?3, 'UPDATE', ?4, 'PENDING', 0, ?5)",
-        params![Uuid::new_v4().to_string(), uid, buyer_id, payload, now],
-    )
-    .map_err(|e| format!("Failed to enqueue buyer update: {e}"))?;
 
     tx.commit()
         .map_err(|e| format!("Failed to commit buyer update: {e}"))?;
@@ -575,18 +546,11 @@ pub fn delete_buyer(conn: &mut Connection, user_id: &str, buyer_id: &str) -> Res
 
     let now = Utc::now().to_rfc3339();
     tx.execute(
-        "UPDATE buyers SET deleted_locally = 1, sync_status = 'PENDING_DELETE', updated_at = ?1
+        "UPDATE buyers SET deleted_locally = 1, sync_status = 'LOCAL_ONLY', updated_at = ?1
          WHERE id = ?2 AND user_id = ?3",
         params![now, buyer_id, uid],
     )
     .map_err(|e| format!("Failed to delete buyer: {e}"))?;
-
-    tx.execute(
-        "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-         VALUES (?1, ?2, 'BUYER', ?3, 'DELETE', NULL, 'PENDING', 0, ?4)",
-        params![Uuid::new_v4().to_string(), uid, buyer_id, now],
-    )
-    .map_err(|e| format!("Failed to enqueue buyer delete: {e}"))?;
 
     tx.commit()
         .map_err(|e| format!("Failed to commit buyer deletion: {e}"))?;
@@ -692,7 +656,7 @@ pub fn record_payment(
 
     tx.execute(
         "INSERT INTO payments (id, user_id, invoice_id, amount, payment_date, notes, created_at, updated_at, sync_status, deleted_locally)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'PENDING_CREATE', 0)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'LOCAL_ONLY', 0)",
         params![
             payment_id,
             uid,
@@ -708,29 +672,11 @@ pub fn record_payment(
 
     tx.execute(
         "UPDATE invoices
-         SET paid_amount = ?1, remaining_amount = ?2, updated_at = ?3,
-             sync_status = CASE WHEN sync_status = 'PENDING_CREATE' THEN 'PENDING_CREATE' ELSE 'PENDING_UPDATE' END
+         SET paid_amount = ?1, remaining_amount = ?2, updated_at = ?3, sync_status = 'LOCAL_ONLY'
          WHERE id = ?4 AND user_id = ?5 AND deleted_locally = 0",
         params![new_paid, new_remaining, now, invoice_id, uid],
     )
     .map_err(|e| format!("Failed to update invoice balance: {e}"))?;
-
-    let pay_payload = serde_json::json!({
-        "id": payment_id,
-        "user_id": uid,
-        "invoice_id": invoice_id,
-        "amount": input.amount,
-        "payment_date": payment_date,
-        "notes": notes,
-    })
-    .to_string();
-
-    tx.execute(
-        "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-         VALUES (?1, ?2, 'PAYMENT', ?3, 'CREATE', ?4, 'PENDING', 0, ?5)",
-        params![Uuid::new_v4().to_string(), uid, payment_id, pay_payload, now],
-    )
-    .map_err(|e| format!("Failed to enqueue payment outbox: {e}"))?;
 
     tx.commit()
         .map_err(|e| format!("Failed to commit payment transaction: {e}"))?;
@@ -810,23 +756,10 @@ pub fn create_expense(
 
     tx.execute(
         "INSERT INTO expenses (id, user_id, expense_date, amount, created_at, updated_at, sync_status, deleted_locally)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'PENDING_CREATE', 0)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'LOCAL_ONLY', 0)",
         params![id, uid, expense_date, input.amount, now, now],
     )
     .map_err(|e| format!("Failed to save expense: {e}"))?;
-
-    let payload = serde_json::json!({
-        "expense_date": expense_date,
-        "amount": input.amount,
-    })
-    .to_string();
-
-    tx.execute(
-        "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-         VALUES (?1, ?2, 'EXPENSE', ?3, 'CREATE', ?4, 'PENDING', 0, ?5)",
-        params![Uuid::new_v4().to_string(), uid, id, payload, now],
-    )
-    .map_err(|e| format!("Failed to enqueue expense outbox: {e}"))?;
 
     tx.commit()
         .map_err(|e| format!("Failed to commit expense transaction: {e}"))?;
@@ -864,8 +797,7 @@ pub fn update_expense(
     let affected = tx
         .execute(
             "UPDATE expenses
-             SET expense_date = ?1, amount = ?2, updated_at = ?3,
-                 sync_status = CASE WHEN sync_status = 'PENDING_CREATE' THEN 'PENDING_CREATE' ELSE 'PENDING_UPDATE' END
+             SET expense_date = ?1, amount = ?2, updated_at = ?3, sync_status = 'LOCAL_ONLY'
              WHERE id = ?4 AND user_id = ?5 AND deleted_locally = 0",
             params![expense_date, input.amount, now, expense_id, uid],
         )
@@ -874,19 +806,6 @@ pub fn update_expense(
     if affected == 0 {
         return Err("Expense not found.".to_string());
     }
-
-    let payload = serde_json::json!({
-        "expense_date": expense_date,
-        "amount": input.amount,
-    })
-    .to_string();
-
-    tx.execute(
-        "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-         VALUES (?1, ?2, 'EXPENSE', ?3, 'UPDATE', ?4, 'PENDING', 0, ?5)",
-        params![Uuid::new_v4().to_string(), uid, expense_id, payload, now],
-    )
-    .map_err(|e| format!("Failed to enqueue expense update: {e}"))?;
 
     tx.commit()
         .map_err(|e| format!("Failed to commit expense update: {e}"))?;
@@ -920,7 +839,7 @@ pub fn delete_expense(conn: &mut Connection, user_id: &str, expense_id: &str) ->
     let affected = tx
         .execute(
             "UPDATE expenses
-             SET deleted_locally = 1, sync_status = 'PENDING_DELETE', updated_at = ?1
+             SET deleted_locally = 1, sync_status = 'LOCAL_ONLY', updated_at = ?1
              WHERE id = ?2 AND user_id = ?3 AND deleted_locally = 0",
             params![now, expense_id, uid],
         )
@@ -929,13 +848,6 @@ pub fn delete_expense(conn: &mut Connection, user_id: &str, expense_id: &str) ->
     if affected == 0 {
         return Err("Expense not found.".to_string());
     }
-
-    tx.execute(
-        "INSERT INTO sync_outbox (operation_id, user_id, entity, entity_id, operation, payload_json, status, retry_count, created_at)
-         VALUES (?1, ?2, 'EXPENSE', ?3, 'DELETE', NULL, 'PENDING', 0, ?4)",
-        params![Uuid::new_v4().to_string(), uid, expense_id, now],
-    )
-    .map_err(|e| format!("Failed to enqueue expense delete: {e}"))?;
 
     tx.commit()
         .map_err(|e| format!("Failed to commit expense delete: {e}"))?;

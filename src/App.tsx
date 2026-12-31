@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DesktopShell } from '@/components/layout/DesktopShell';
 import { PrintableInvoiceSheet } from '@/components/invoices/PrintableInvoiceSheet';
+import { AppLockOverlay } from '@/components/security/AppLockOverlay';
+import { BackupsPage } from '@/features/backups/BackupsPage';
 import { CounterBillingPage } from '@/features/billing/CounterBillingPage';
 import { BuyersPage } from '@/features/buyers/BuyersPage';
 import { CustomersPage } from '@/features/customers/CustomersPage';
@@ -10,7 +12,7 @@ import { ExpensesPage } from '@/features/expenses/ExpensesPage';
 import { InvoicesPage } from '@/features/invoices/InvoicesPage';
 import { ProductsPage } from '@/features/products/ProductsPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
-import { useShopProfile } from '@/features/billing/hooks';
+import { useLocalAuthStatus, useShopProfile } from '@/features/billing/hooks';
 import { useLanguageStore } from '@/localization';
 import { useThemeStore } from '@/theme/themeStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
@@ -19,15 +21,35 @@ import { InvoiceDetailRecord } from '@/types/billing';
 function ShayonaWorkspace() {
   const activeUserId = useWorkspaceStore((s) => s.activeUserId);
   const activeRoute = useWorkspaceStore((s) => s.activeRoute);
+  const isLocked = useWorkspaceStore((s) => s.isLocked);
+  const activeOperator = useWorkspaceStore((s) => s.activeOperator);
+  const setLockState = useWorkspaceStore((s) => s.setLockState);
+
   const { data: profile = null } = useShopProfile(activeUserId);
+  const { data: authStatus } = useLocalAuthStatus();
   const [printJob, setPrintJob] = useState<{ invoice: InvoiceDetailRecord; nonce: number } | null>(
     null,
   );
+
+  const appLockEnabled = Boolean(authStatus?.appLockEnabled);
+  const showLockScreen = appLockEnabled && (isLocked || !activeOperator);
 
   useEffect(() => {
     void useLanguageStore.getState().initializeLanguage();
     void useThemeStore.getState().initializeTheme();
   }, []);
+
+  useEffect(() => {
+    if (!appLockEnabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        setLockState(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [appLockEnabled, setLockState]);
 
   useEffect(() => {
     if (!printJob) return;
@@ -44,7 +66,7 @@ function ShayonaWorkspace() {
   return (
     <>
       <div id="app-shell-root">
-        <DesktopShell profile={profile}>
+        <DesktopShell profile={profile} appLockEnabled={appLockEnabled}>
           {activeRoute === 'dashboard' && <DashboardPage />}
           {activeRoute === 'billing' && (
             <CounterBillingPage onPrintInvoice={handlePrintInvoice} profile={profile} />
@@ -54,9 +76,17 @@ function ShayonaWorkspace() {
           {activeRoute === 'buyers' && <BuyersPage />}
           {activeRoute === 'products' && <ProductsPage />}
           {activeRoute === 'expenses' && <ExpensesPage />}
+          {activeRoute === 'backups' && <BackupsPage />}
           {activeRoute === 'settings' && <SettingsPage />}
         </DesktopShell>
       </div>
+
+      {showLockScreen && authStatus && (
+        <AppLockOverlay
+          shopName={profile?.shopName || 'Shayona Enterprise'}
+          operators={authStatus.operators}
+        />
+      )}
 
       {/* Dedicated A4 print-only container (hidden on screen, sole root in @media print) */}
       <div id="shayona-print-root" aria-hidden="true">

@@ -269,3 +269,119 @@ export function useDashboardSummary(userId: string, startDate?: string, endDate?
     queryFn: () => dbService.getDashboardSummary(userId, startDate, endDate),
   });
 }
+
+// ==============================================================================
+// Phase 4 Local Auth & Backup Hooks
+// ==============================================================================
+
+export function useLocalAuthStatus() {
+  return useQuery({
+    queryKey: ['local-auth-status'],
+    queryFn: () => dbService.authGetStatus(),
+  });
+}
+
+export function useEnableAppLock() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ displayName, pin }: { displayName: string; pin: string }) =>
+      dbService.authEnableLock(displayName, pin),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['local-auth-status'] });
+    },
+  });
+}
+
+export function useDisableAppLock() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (ownerPin: string) => dbService.authDisableLock(ownerPin),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['local-auth-status'] });
+    },
+  });
+}
+
+export function useCreateLocalOperator() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      ownerPin,
+      displayName,
+      role,
+      pin,
+    }: {
+      ownerPin: string;
+      displayName: string;
+      role: 'OWNER' | 'STAFF';
+      pin: string;
+    }) => dbService.authCreateOperator(ownerPin, displayName, role, pin),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['local-auth-status'] });
+    },
+  });
+}
+
+export function useDeleteLocalOperator() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ ownerPin, operatorId }: { ownerPin: string; operatorId: string }) =>
+      dbService.authDeleteOperator(ownerPin, operatorId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['local-auth-status'] });
+    },
+  });
+}
+
+export function useBackupStatus() {
+  return useQuery({
+    queryKey: ['backup-status'],
+    queryFn: () => dbService.backupGetStatus(),
+  });
+}
+
+export function useBackupDestinations() {
+  return useQuery({
+    queryKey: ['backup-destinations'],
+    queryFn: () => dbService.backupListDestinations(),
+  });
+}
+
+export function useBackupHistory() {
+  return useQuery({
+    queryKey: ['backup-history'],
+    queryFn: () => dbService.backupListHistory(),
+  });
+}
+
+export function useDiscoveredBackups() {
+  return useQuery({
+    queryKey: ['backup-discovered'],
+    queryFn: () => dbService.backupScanAvailable(),
+  });
+}
+
+export function useCreateBackup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (destinationDir?: string | null) => dbService.backupCreate(destinationDir),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['backup-status'] });
+      void qc.invalidateQueries({ queryKey: ['backup-history'] });
+      void qc.invalidateQueries({ queryKey: ['backup-discovered'] });
+    },
+  });
+}
+
+export function useRestoreBackup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (req: { filePath?: string; fileName?: string; content?: string }) =>
+      req.content !== undefined
+        ? dbService.backupRestoreContent(req.fileName ?? 'selected.shayonabackup', req.content)
+        : dbService.backupRestoreFile(req.filePath!),
+    onSuccess: () => {
+      void qc.invalidateQueries();
+    },
+  });
+}

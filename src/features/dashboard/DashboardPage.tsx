@@ -1,17 +1,22 @@
 import { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   Calendar,
+  CheckCircle2,
   CreditCard,
+  Database,
+  HardDrive,
   Plus,
   ReceiptText,
+  ShieldCheck,
   Wallet,
 } from 'lucide-react';
 import { formatCurrency } from '@/domain/currency';
 import { DateFilter, formatLocalDate, getDateRange } from '@/domain/dateUtils';
-import { useDashboardSummary } from '@/features/billing/hooks';
+import { useBackupStatus, useCreateBackup, useDashboardSummary } from '@/features/billing/hooks';
 import { useLanguage } from '@/localization';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
@@ -35,6 +40,9 @@ export function DashboardPage() {
     range.startDate,
     range.endDate,
   );
+  const { data: backupStatus } = useBackupStatus();
+  const createBackupMutation = useCreateBackup();
+  const [quickBackupSuccess, setQuickBackupSuccess] = useState<string | null>(null);
 
   const filterButtons: { id: DateFilter; label: string }[] = [
     { id: 'TODAY', label: t.dashboard.filterToday },
@@ -307,6 +315,89 @@ export function DashboardPage() {
               )}
             </section>
           </div>
+
+          {/* Local Storage & Backup Protection Status Card */}
+          <section className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Database className="h-4 w-4 text-[var(--shayona-accent)]" />
+                <h2 className="text-sm font-bold">{t.dashboard.storageTitle}</h2>
+                {backupStatus && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      backupStatus.integrityOk
+                        ? 'bg-[var(--shayona-jama-bg)] text-[var(--shayona-jama)]'
+                        : 'bg-[var(--shayona-baki-bg)] text-[var(--shayona-baki)]'
+                    }`}
+                  >
+                    <ShieldCheck className="h-3 w-3" />
+                    {backupStatus.integrityOk ? t.dashboard.dbHealthy : t.dashboard.dbIssue}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={createBackupMutation.isPending}
+                  onClick={() => {
+                    setQuickBackupSuccess(null);
+                    void createBackupMutation.mutateAsync(null).then((rec) => {
+                      setQuickBackupSuccess(rec.backupPath);
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--shayona-jama)] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  <HardDrive className="h-3.5 w-3.5" />
+                  {createBackupMutation.isPending
+                    ? t.dashboard.backingUp
+                    : t.dashboard.backupNowBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveRoute('backups')}
+                  className="rounded-lg border border-[var(--shayona-border)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--shayona-surface-subtle)]"
+                >
+                  {t.dashboard.manageBackupsBtn}
+                </button>
+              </div>
+            </div>
+
+            {backupStatus?.backupReminderDue && !quickBackupSuccess && (
+              <div className="flex items-center gap-2 rounded-lg border border-[var(--shayona-expense)] bg-[var(--shayona-expense-bg)] px-3 py-2 text-xs text-[var(--shayona-expense)] font-medium">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>
+                  <strong>{t.dashboard.reminderTitle}:</strong> {t.dashboard.reminderBody}
+                </span>
+              </div>
+            )}
+
+            {quickBackupSuccess && (
+              <div className="flex items-center gap-2 rounded-lg border border-[var(--shayona-jama-border)] bg-[var(--shayona-jama-bg)] px-3 py-2 text-xs text-[var(--shayona-jama)]">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span className="truncate font-mono">{quickBackupSuccess}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-[var(--shayona-text-secondary)]">
+              <div className="truncate">
+                <span className="font-semibold text-[var(--shayona-text)]">
+                  {t.dashboard.dbLocationLabel}:{' '}
+                </span>
+                <code className="font-mono">{backupStatus?.dbPath ?? 'shayona.db'}</code>
+              </div>
+              <div>
+                <span className="font-semibold text-[var(--shayona-text)]">
+                  {t.dashboard.lastBackupLabel}:{' '}
+                </span>
+                <span>
+                  {backupStatus?.lastSuccessfulBackup
+                    ? new Date(backupStatus.lastSuccessfulBackup.createdAt).toLocaleString()
+                    : t.dashboard.noBackupYet}
+                </span>
+              </div>
+            </div>
+          </section>
         </>
       )}
     </div>

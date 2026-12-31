@@ -1,10 +1,19 @@
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { CheckCircle2, Database } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Database, Lock, Plus, ShieldCheck, Trash2, Unlock } from 'lucide-react';
 import { extract10DigitPhone, normalizePhoneE164 } from '@/domain/phone';
 import { shopProfileSchema, ShopProfileFormValues } from '@/domain/validation';
-import { useDbStatus, useShopProfile, useUpdateShopProfile } from '@/features/billing/hooks';
+import {
+  useCreateLocalOperator,
+  useDbStatus,
+  useDeleteLocalOperator,
+  useDisableAppLock,
+  useEnableAppLock,
+  useLocalAuthStatus,
+  useShopProfile,
+  useUpdateShopProfile,
+} from '@/features/billing/hooks';
 import { useLanguage } from '@/localization';
 import { useThemeStore } from '@/theme/themeStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
@@ -13,13 +22,28 @@ export function SettingsPage() {
   const { t, language, setLanguage } = useLanguage();
   const { themeMode, setThemeMode } = useThemeStore();
   const activeUserId = useWorkspaceStore((s) => s.activeUserId);
+  const setLockState = useWorkspaceStore((s) => s.setLockState);
 
   const { data: profile } = useShopProfile(activeUserId);
   const { data: dbStatus } = useDbStatus();
+  const { data: authStatus } = useLocalAuthStatus();
   const updateProfileMutation = useUpdateShopProfile(activeUserId);
+  const enableLockMutation = useEnableAppLock();
+  const disableLockMutation = useDisableAppLock();
+  const createOperatorMutation = useCreateLocalOperator();
+  const deleteOperatorMutation = useDeleteLocalOperator();
 
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [ownerNameInput, setOwnerNameInput] = useState('Shop Owner');
+  const [ownerPinInput, setOwnerPinInput] = useState('');
+  const [disablePinInput, setDisablePinInput] = useState('');
+  const [staffNameInput, setStaffNameInput] = useState('');
+  const [staffPinInput, setStaffPinInput] = useState('');
+  const [staffOwnerVerifyPin, setStaffOwnerVerifyPin] = useState('');
+  const [securityMsg, setSecurityMsg] = useState<string | null>(null);
+  const [securityErr, setSecurityErr] = useState<string | null>(null);
 
   const {
     register,
@@ -202,17 +226,269 @@ export function SettingsPage() {
         </div>
       </section>
 
+      {/* Local App PIN / Password Lock */}
+      <section className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-bold">
+              {authStatus?.appLockEnabled ? (
+                <Lock className="h-4 w-4 text-[var(--shayona-jama)]" />
+              ) : (
+                <Unlock className="h-4 w-4 text-[var(--shayona-text-secondary)]" />
+              )}
+              <span>{t.security.title}</span>
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--shayona-text-secondary)]">
+              {t.security.subtitle}
+            </p>
+          </div>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+              authStatus?.appLockEnabled
+                ? 'bg-[var(--shayona-jama-bg)] text-[var(--shayona-jama)]'
+                : 'bg-[var(--shayona-surface-subtle)] text-[var(--shayona-text-secondary)]'
+            }`}
+          >
+            {authStatus?.appLockEnabled ? t.security.statusEnabled : t.security.statusDisabled}
+          </span>
+        </div>
+
+        {securityErr && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-lg border border-[var(--shayona-baki-border)] bg-[var(--shayona-baki-bg)] px-3 py-2 text-xs text-[var(--shayona-baki)]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{securityErr}</span>
+          </div>
+        )}
+        {securityMsg && (
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--shayona-jama)]">
+            <CheckCircle2 className="h-4 w-4" />
+            <span>{securityMsg}</span>
+          </div>
+        )}
+
+        {!authStatus?.appLockEnabled ? (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <div>
+              <label
+                htmlFor="lock-owner-name"
+                className="block text-xs font-semibold text-[var(--shayona-text-secondary)] mb-1"
+              >
+                {t.security.ownerNameLabel}
+              </label>
+              <input
+                id="lock-owner-name"
+                type="text"
+                value={ownerNameInput}
+                onChange={(e) => setOwnerNameInput(e.target.value)}
+                className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="lock-owner-pin"
+                className="block text-xs font-semibold text-[var(--shayona-text-secondary)] mb-1"
+              >
+                {t.security.pinLabel}
+              </label>
+              <input
+                id="lock-owner-pin"
+                type="password"
+                value={ownerPinInput}
+                onChange={(e) => setOwnerPinInput(e.target.value)}
+                placeholder="••••"
+                className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-3 py-2 text-xs"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={enableLockMutation.isPending}
+              onClick={() => {
+                setSecurityErr(null);
+                setSecurityMsg(null);
+                void enableLockMutation
+                  .mutateAsync({ displayName: ownerNameInput, pin: ownerPinInput })
+                  .then((updated) => {
+                    setOwnerPinInput('');
+                    setLockState(false, updated.operators[0] ?? null);
+                    setSecurityMsg(t.security.statusEnabled);
+                  })
+                  .catch((err) => {
+                    setSecurityErr(err instanceof Error ? err.message : 'Failed to enable App Lock.');
+                  });
+              }}
+              className="rounded-lg bg-[var(--shayona-accent)] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+            >
+              {t.security.enableBtn}
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Active Operator List */}
+            <div className="divide-y divide-[var(--shayona-border)] rounded-lg border border-[var(--shayona-border)]">
+              {authStatus.operators.map((op) => (
+                <div key={op.id} className="flex items-center justify-between px-3 py-2 text-xs">
+                  <div>
+                    <span className="font-bold">{op.displayName}</span>
+                    <span className="ml-2 rounded bg-[var(--shayona-surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold">
+                      {op.role === 'OWNER'
+                        ? t.security.operatorRoleOwner
+                        : t.security.operatorRoleStaff}
+                    </span>
+                  </div>
+                  {op.role !== 'OWNER' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!staffOwnerVerifyPin.trim()) {
+                          setSecurityErr('Enter Owner PIN below to remove a counter staff profile.');
+                          return;
+                        }
+                        setSecurityErr(null);
+                        void deleteOperatorMutation
+                          .mutateAsync({ ownerPin: staffOwnerVerifyPin, operatorId: op.id })
+                          .catch((err) =>
+                            setSecurityErr(
+                              err instanceof Error ? err.message : 'Failed to delete operator.',
+                            ),
+                          );
+                      }}
+                      className="rounded border border-[var(--shayona-baki-border)] p-1 text-[var(--shayona-baki)] hover:bg-[var(--shayona-baki-bg)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {/* Add Counter Staff Operator */}
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+              <div>
+                <label className="block text-[11px] font-semibold text-[var(--shayona-text-secondary)] mb-1">
+                  {t.security.operatorNameLabel}
+                </label>
+                <input
+                  type="text"
+                  value={staffNameInput}
+                  onChange={(e) => setStaffNameInput(e.target.value)}
+                  placeholder="Staff Name"
+                  className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[var(--shayona-text-secondary)] mb-1">
+                  {t.security.pinLabel}
+                </label>
+                <input
+                  type="password"
+                  value={staffPinInput}
+                  onChange={(e) => setStaffPinInput(e.target.value)}
+                  placeholder="Staff PIN"
+                  className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[var(--shayona-text-secondary)] mb-1">
+                  {t.security.ownerPinConfirmLabel}
+                </label>
+                <input
+                  type="password"
+                  value={staffOwnerVerifyPin}
+                  onChange={(e) => setStaffOwnerVerifyPin(e.target.value)}
+                  placeholder="Owner PIN"
+                  className="w-full rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSecurityErr(null);
+                  setSecurityMsg(null);
+                  void createOperatorMutation
+                    .mutateAsync({
+                      ownerPin: staffOwnerVerifyPin,
+                      displayName: staffNameInput,
+                      role: 'STAFF',
+                      pin: staffPinInput,
+                    })
+                    .then(() => {
+                      setStaffNameInput('');
+                      setStaffPinInput('');
+                      setSecurityMsg('Counter operator added.');
+                    })
+                    .catch((err) =>
+                      setSecurityErr(
+                        err instanceof Error ? err.message : 'Failed to add operator.',
+                      ),
+                    );
+                }}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] px-3 py-1.5 text-xs font-semibold hover:opacity-90"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t.security.addOperatorBtn}
+              </button>
+            </div>
+
+            {/* Lock Now / Disable App Lock */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--shayona-border)] pt-3">
+              <button
+                type="button"
+                onClick={() => setLockState(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--shayona-surface-subtle)]"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                {t.security.lockNowBtn}
+              </button>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="password"
+                  value={disablePinInput}
+                  onChange={(e) => setDisablePinInput(e.target.value)}
+                  placeholder={t.security.ownerPinConfirmLabel}
+                  className="rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-input)] px-3 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSecurityErr(null);
+                    setSecurityMsg(null);
+                    void disableLockMutation
+                      .mutateAsync(disablePinInput)
+                      .then(() => {
+                        setDisablePinInput('');
+                        setSecurityMsg(t.security.statusDisabled);
+                      })
+                      .catch((err) =>
+                        setSecurityErr(
+                          err instanceof Error ? err.message : 'Failed to disable App Lock.',
+                        ),
+                      );
+                  }}
+                  className="rounded-lg border border-[var(--shayona-baki-border)] bg-[var(--shayona-baki-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--shayona-baki)] hover:opacity-90"
+                >
+                  {t.security.disableBtn}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* SQLite Engine Status */}
       <section className="rounded-xl border border-[var(--shayona-border)] bg-[var(--shayona-surface)] p-5">
         <div className="flex items-center gap-2 text-sm font-bold mb-3">
           <Database className="h-4 w-4 text-[var(--shayona-jama)]" />
           <span>{t.settings.sqliteStatusTitle}</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div>
             <span className="text-[var(--shayona-text-secondary)]">{t.settings.migrationsLabel}: </span>
             <span className="font-semibold">
-              {dbStatus?.appliedMigrations.join(', ') ?? '1, 2'}
+              {dbStatus?.appliedMigrations.join(', ') ?? '1, 2, 3'}
             </span>
           </div>
           <div>
@@ -221,7 +497,14 @@ export function SettingsPage() {
               {dbStatus?.foreignKeysEnabled ? t.settings.enabled : 'Disabled'}
             </span>
           </div>
-          <div className="sm:col-span-2 truncate text-[var(--shayona-text-secondary)]">
+          <div className="flex items-center gap-1">
+            <ShieldCheck className="h-3.5 w-3.5 text-[var(--shayona-jama)]" />
+            <span className="text-[var(--shayona-text-secondary)]">{t.settings.integrityLabel}: </span>
+            <span className="font-semibold text-[var(--shayona-jama)]">
+              {dbStatus?.integrityOk ? t.settings.integrityOk : 'Error'}
+            </span>
+          </div>
+          <div className="sm:col-span-3 truncate text-[var(--shayona-text-secondary)] font-mono">
             {dbStatus?.dbPath}
           </div>
         </div>
