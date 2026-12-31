@@ -16,7 +16,10 @@ use super::pairing::{
 };
 
 pub const SYNC_UPDATED_EVENT: &str = "shayona-sync-updated";
-const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_SYNC_OPERATIONS: usize = 500;
+const SYNC_WORKER_THREADS: usize = 4;
+const SYNC_QUEUE_CAPACITY: usize = 16;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,8 +109,16 @@ pub fn handle_http_request(
         ("POST", "/v1/sync") => {
             let parsed: SyncRequest = match serde_json::from_str(body) {
                 Ok(r) => r,
-                Err(e) => return json_error(400, &format!("Invalid sync JSON payload: {e}")),
+                Err(_) => return json_error(400, "Invalid sync JSON payload."),
             };
+            if parsed.operations.len() > MAX_SYNC_OPERATIONS {
+                return json_error(
+                    400,
+                    &format!(
+                        "Too many operations in a single sync request (max {MAX_SYNC_OPERATIONS})."
+                    ),
+                );
+            }
             match process_sync_request(conn, parsed) {
                 Ok(resp) => {
                     mark_device_synced(conn, &device.id);
@@ -193,8 +204,51 @@ fn serve_tiny_request(
     );
 }
 
+/// Dispatches incoming HTTP requests across a bounded worker pool so a slow or
+/// stalled client cannot block other requests or hold the SQLite mutex over network I/O.
+fn spawn_worker_pool(
+    conn_arc: Arc<Mutex<Connection>>,
+    app_handle: Option<AppHandle>,
+) -> std::sync::mpsc::SyncSender<tiny_http::Request> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<tiny_http::Request>(SYNC_QUEUE_CAPACITY);
+    let rx_shared = Arc::new(Mutex::new(rx));
+
+    for _ in 0..SYNC_WORKER_THREADS {
+        let rx_clone = Arc::clone(&rx_shared);
+        let conn_clone = Arc::clone(&conn_arc);
+        let app_clone = app_handle.clone();
+        std::thread::spawn(move || loop {
+            let next_req = {
+                let Ok(rx_guard) = rx_clone.lock() else {
+                    break;
+                };
+                rx_guard.recv()
+            };
+            let Ok(req) = next_req else {
+                break;
+            };
+            serve_tiny_request(req, &conn_clone, app_clone.as_ref());
+        });
+    }
+
+    tx
+}
+
+fn enqueue_request(tx: &std::sync::mpsc::SyncSender<tiny_http::Request>, request: tiny_http::Request) {
+    if let Err(std::sync::mpsc::TrySendError::Full(req)) = tx.try_send(request) {
+        let reply = json_error(503, "Sync server is busy. Please retry.");
+        let header = Header::from_bytes(b"Content-Type", b"application/json").unwrap();
+        let _ = req.respond(
+            Response::from_string(reply.body)
+                .with_status_code(StatusCode(reply.status))
+                .with_header(header),
+        );
+    }
+}
+
 /// Spawns the background LAN HTTP sync server on `0.0.0.0:8787` inside the Tauri process.
 pub fn spawn_sync_server(app_handle: AppHandle, conn_arc: Arc<Mutex<Connection>>) {
+    let worker_tx = spawn_worker_pool(conn_arc, Some(app_handle));
     std::thread::spawn(move || {
         let bind_addr = format!("0.0.0.0:{SYNC_SERVER_PORT}");
         let server = match Server::http(&bind_addr) {
@@ -206,7 +260,7 @@ pub fn spawn_sync_server(app_handle: AppHandle, conn_arc: Arc<Mutex<Connection>>
         };
 
         for request in server.incoming_requests() {
-            serve_tiny_request(request, &conn_arc, Some(&app_handle));
+            enqueue_request(&worker_tx, request);
         }
     });
 }
@@ -223,13 +277,14 @@ pub(crate) fn spawn_ephemeral_test_server(
         .server_addr()
         .to_ip()
         .expect("resolve ephemeral socket addr");
+    let worker_tx = spawn_worker_pool(conn_arc, None);
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stop_clone = Arc::clone(&stop_flag);
 
     std::thread::spawn(move || {
         while !stop_clone.load(Ordering::Relaxed) {
             if let Ok(Some(req)) = server.recv_timeout(Duration::from_millis(25)) {
-                serve_tiny_request(req, &conn_arc, None);
+                enqueue_request(&worker_tx, req);
             }
         }
     });

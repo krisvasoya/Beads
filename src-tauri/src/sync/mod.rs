@@ -64,8 +64,13 @@ mod tests {
     use super::pairing::{
         get_sync_status, pair_new_device, revoke_device, set_sync_enabled, verify_bearer_token,
     };
-    use super::server::{handle_http_request, spawn_ephemeral_test_server};
-    use crate::db::commands::{create_invoice, get_next_invoice_number, InvoiceItemInput, CreateInvoiceInput};
+    use super::server::{
+        handle_http_request, spawn_ephemeral_test_server, MAX_BODY_BYTES, MAX_SYNC_OPERATIONS,
+    };
+    use crate::db::backup::{create_verified_backup, restore_backup_from_file};
+    use crate::db::commands::{
+        create_invoice, get_next_invoice_number, CreateInvoiceInput, InvoiceItemInput,
+    };
     use crate::db::{open_in_memory, DEFAULT_LOCAL_USER_ID};
     use rusqlite::Connection;
     use std::io::{Read, Write};
@@ -337,5 +342,340 @@ mod tests {
             get_next_invoice_number(&conn, DEFAULT_LOCAL_USER_ID).unwrap(),
             "INV-0002"
         );
+    }
+
+    #[test]
+    fn sync_server_limits_body_size_and_operation_count() {
+        let conn = Arc::new(Mutex::new(open_in_memory().expect("init db")));
+        let token = {
+            let guard = conn.lock().unwrap();
+            set_sync_enabled(&guard, true).unwrap();
+            pair_new_device(&guard, "Phone A").unwrap().token
+        };
+
+        // 1. Over MAX_SYNC_OPERATIONS -> 400
+        let too_many: Vec<serde_json::Value> = (0..=MAX_SYNC_OPERATIONS)
+            .map(|i| {
+                serde_json::json!({
+                    "opId": format!("op-{i}"),
+                    "entity": "expense",
+                    "action": "create",
+                    "entityId": format!("exp-{i}"),
+                    "payload": { "expenseDate": "2026-12-31", "amount": 100 }
+                })
+            })
+            .collect();
+        let body = serde_json::json!({ "operations": too_many }).to_string();
+        let mut guard = conn.lock().unwrap();
+        let reply_ops = handle_http_request(
+            "POST",
+            "/v1/sync",
+            Some(&format!("Bearer {token}")),
+            &body,
+            &mut guard,
+        );
+        assert_eq!(reply_ops.status, 400);
+        assert!(reply_ops.body.contains("Too many operations"));
+        drop(guard);
+
+        // 2. Over MAX_BODY_BYTES -> 413 over live TCP
+        let (addr, stop_flag) = spawn_ephemeral_test_server(Arc::clone(&conn));
+        let oversized_len = MAX_BODY_BYTES + 128;
+        let mut stream = TcpStream::connect(addr).expect("connect");
+        let req_hdr = format!(
+            "POST /v1/sync HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Length: {oversized_len}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(req_hdr.as_bytes()).unwrap();
+        let chunk = vec![b'a'; 65536];
+        let mut remaining = oversized_len;
+        while remaining > 0 {
+            let take = remaining.min(chunk.len());
+            if stream.write_all(&chunk[..take]).is_err() {
+                break;
+            }
+            remaining -= take;
+        }
+        stream.shutdown(std::net::Shutdown::Write).ok();
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+        assert!(raw.starts_with("HTTP/1.1 413"));
+
+        stop_flag.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn slow_stalled_client_does_not_block_other_sync_requests() {
+        let conn = Arc::new(Mutex::new(open_in_memory().expect("init db")));
+        let token = {
+            let guard = conn.lock().unwrap();
+            set_sync_enabled(&guard, true).unwrap();
+            pair_new_device(&guard, "Fast Phone").unwrap().token
+        };
+        let (addr, stop_flag) = spawn_ephemeral_test_server(Arc::clone(&conn));
+
+        // Client 1 opens POST /v1/sync claiming 4096 bytes and stalls without sending body
+        let mut stalled = TcpStream::connect(addr).expect("connect stalled client");
+        let stalled_req = format!(
+            "POST /v1/sync HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Length: 4096\r\n\r\n{{\"operations\":"
+        );
+        stalled.write_all(stalled_req.as_bytes()).unwrap();
+        stalled.flush().unwrap();
+
+        // Client 2 sends GET /v1/ping while Client 1 is still stalled -> succeeds cleanly!
+        let mut fast = TcpStream::connect(addr).expect("connect fast client");
+        fast.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
+        let fast_req = format!(
+            "GET /v1/ping HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+        );
+        fast.write_all(fast_req.as_bytes()).unwrap();
+        fast.shutdown(std::net::Shutdown::Write).ok();
+        let mut fast_resp = String::new();
+        fast.read_to_string(&mut fast_resp).unwrap();
+        assert!(fast_resp.starts_with("HTTP/1.1 200"));
+        assert!(fast_resp.contains("\"ok\":true"));
+
+        drop(stalled);
+        stop_flag.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn retrying_edits_and_deletes_after_lost_response_is_idempotent_and_lock_or_revoke_behave_as_documented() {
+        let mut conn = open_in_memory().expect("init db");
+        set_sync_enabled(&conn, true).unwrap();
+        let device = pair_new_device(&conn, "Counter").unwrap();
+        let token = device.token.clone();
+
+        // Create then edit customer, buyer, product, expense, and verify retrying edit & delete returns Applied
+        let setup_res = process_sync_request(
+            &mut conn,
+            SyncRequest {
+                operations: vec![
+                    SyncOperationInput {
+                        op_id: "c1".into(),
+                        entity: "customer".into(),
+                        action: "create".into(),
+                        entity_id: "c-edit".into(),
+                        base_updated_at: None,
+                        payload: serde_json::json!({ "name": "Old Cust" }),
+                    },
+                    SyncOperationInput {
+                        op_id: "b1".into(),
+                        entity: "buyer".into(),
+                        action: "create".into(),
+                        entity_id: "b-edit".into(),
+                        base_updated_at: None,
+                        payload: serde_json::json!({ "name": "Old Buyer" }),
+                    },
+                    SyncOperationInput {
+                        op_id: "p1".into(),
+                        entity: "product".into(),
+                        action: "create".into(),
+                        entity_id: "p-edit".into(),
+                        base_updated_at: None,
+                        payload: serde_json::json!({ "name": "Beads", "unit": "PCS", "sellingRate": 1000 }),
+                    },
+                    SyncOperationInput {
+                        op_id: "e1".into(),
+                        entity: "expense".into(),
+                        action: "create".into(),
+                        entity_id: "e-edit".into(),
+                        base_updated_at: None,
+                        payload: serde_json::json!({ "expenseDate": "2026-12-31", "amount": 5000 }),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+
+        let c_base = setup_res.snapshot.customers[0].updated_at.clone();
+        let b_base = setup_res.snapshot.buyers[0].updated_at.clone();
+        let p_base = setup_res.snapshot.products[0].updated_at.clone();
+        let e_base = setup_res.snapshot.expenses[0].updated_at.clone();
+
+        let edit_req = || SyncRequest {
+            operations: vec![
+                SyncOperationInput {
+                    op_id: "cu".into(),
+                    entity: "customer".into(),
+                    action: "update".into(),
+                    entity_id: "c-edit".into(),
+                    base_updated_at: Some(c_base.clone()),
+                    payload: serde_json::json!({ "name": "New Cust" }),
+                },
+                SyncOperationInput {
+                    op_id: "bu".into(),
+                    entity: "buyer".into(),
+                    action: "update".into(),
+                    entity_id: "b-edit".into(),
+                    base_updated_at: Some(b_base.clone()),
+                    payload: serde_json::json!({ "name": "New Buyer" }),
+                },
+                SyncOperationInput {
+                    op_id: "pu".into(),
+                    entity: "product".into(),
+                    action: "update".into(),
+                    entity_id: "p-edit".into(),
+                    base_updated_at: Some(p_base.clone()),
+                    payload: serde_json::json!({ "name": "Beads XL", "unit": "PCS", "sellingRate": 1200 }),
+                },
+                SyncOperationInput {
+                    op_id: "eu".into(),
+                    entity: "expense".into(),
+                    action: "update".into(),
+                    entity_id: "e-edit".into(),
+                    base_updated_at: Some(e_base.clone()),
+                    payload: serde_json::json!({ "expenseDate": "2026-12-31", "amount": 7500 }),
+                },
+            ],
+        };
+
+        let first_edit = process_sync_request(&mut conn, edit_req()).unwrap();
+        assert!(first_edit.results.iter().all(|r| r.status == SyncOpStatus::Applied));
+
+        // Retry exact same edit after response was lost -> still Applied (values match)
+        let retry_edit = process_sync_request(&mut conn, edit_req()).unwrap();
+        assert!(retry_edit.results.iter().all(|r| r.status == SyncOpStatus::Applied));
+
+        // Delete all 4, then retry delete -> still Applied with 0 active rows
+        let del_req = || SyncRequest {
+            operations: vec![
+                SyncOperationInput {
+                    op_id: "dc".into(),
+                    entity: "customer".into(),
+                    action: "delete".into(),
+                    entity_id: "c-edit".into(),
+                    base_updated_at: None,
+                    payload: serde_json::json!({}),
+                },
+                SyncOperationInput {
+                    op_id: "db".into(),
+                    entity: "buyer".into(),
+                    action: "delete".into(),
+                    entity_id: "b-edit".into(),
+                    base_updated_at: None,
+                    payload: serde_json::json!({}),
+                },
+                SyncOperationInput {
+                    op_id: "dp".into(),
+                    entity: "product".into(),
+                    action: "delete".into(),
+                    entity_id: "p-edit".into(),
+                    base_updated_at: None,
+                    payload: serde_json::json!({}),
+                },
+                SyncOperationInput {
+                    op_id: "de".into(),
+                    entity: "expense".into(),
+                    action: "delete".into(),
+                    entity_id: "e-edit".into(),
+                    base_updated_at: None,
+                    payload: serde_json::json!({}),
+                },
+            ],
+        };
+        let del1 = process_sync_request(&mut conn, del_req()).unwrap();
+        let del2 = process_sync_request(&mut conn, del_req()).unwrap();
+        assert!(del1.results.iter().all(|r| r.status == SyncOpStatus::Applied));
+        assert!(del2.results.iter().all(|r| r.status == SyncOpStatus::Applied));
+        assert_eq!(del2.snapshot.customers.len(), 0);
+
+        // UI App Lock (local_app_lock_enabled) leaves LAN sync active when mobile_sync_enabled is true;
+        // turning sync off or revoking token takes effect immediately on the very next HTTP call.
+        conn.execute(
+            "INSERT OR REPLACE INTO app_preferences (key, value) VALUES ('local_app_lock_enabled', 'true')",
+            [],
+        )
+        .unwrap();
+        let ping_while_locked = handle_http_request(
+            "GET",
+            "/v1/ping",
+            Some(&format!("Bearer {token}")),
+            "",
+            &mut conn,
+        );
+        assert_eq!(ping_while_locked.status, 200);
+
+        set_sync_enabled(&conn, false).unwrap();
+        let ping_disabled = handle_http_request(
+            "GET",
+            "/v1/ping",
+            Some(&format!("Bearer {token}")),
+            "",
+            &mut conn,
+        );
+        assert_eq!(ping_disabled.status, 503);
+        assert!(!ping_disabled.body.contains(&token));
+
+        set_sync_enabled(&conn, true).unwrap();
+        revoke_device(&conn, &device.device.id).unwrap();
+        let ping_revoked = handle_http_request(
+            "GET",
+            "/v1/ping",
+            Some(&format!("Bearer {token}")),
+            "",
+            &mut conn,
+        );
+        assert_eq!(ping_revoked.status, 401);
+        assert!(!ping_revoked.body.contains(&token));
+    }
+
+    #[test]
+    fn backup_restore_revokes_paired_phones_and_disables_sync_on_temp_db() {
+        let mut conn = open_in_memory().expect("init temp db");
+        set_sync_enabled(&conn, true).unwrap();
+        let old_phone = pair_new_device(&conn, "Old Phone Before Backup").unwrap();
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "shayona_sync_restore_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let backup_record =
+            create_verified_backup(&conn, None, &temp_dir, "MANUAL").unwrap();
+
+        // Pair another phone after taking backup, then restore older backup
+        let newer_phone = pair_new_device(&conn, "Phone After Backup").unwrap();
+        let _ = restore_backup_from_file(
+            &mut conn,
+            std::path::Path::new(&backup_record.backup_path),
+            &temp_dir,
+        )
+        .unwrap();
+
+        // Sync is disabled (503) AND both pre-backup & post-backup tokens are revoked (401 when re-enabled)
+        let ping_after_restore = handle_http_request(
+            "GET",
+            "/v1/ping",
+            Some(&format!("Bearer {}", old_phone.token)),
+            "",
+            &mut conn,
+        );
+        assert_eq!(ping_after_restore.status, 503);
+
+        set_sync_enabled(&conn, true).unwrap();
+        assert_eq!(
+            handle_http_request(
+                "GET",
+                "/v1/ping",
+                Some(&format!("Bearer {}", old_phone.token)),
+                "",
+                &mut conn,
+            )
+            .status,
+            401
+        );
+        assert_eq!(
+            handle_http_request(
+                "GET",
+                "/v1/ping",
+                Some(&format!("Bearer {}", newer_phone.token)),
+                "",
+                &mut conn,
+            )
+            .status,
+            401
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

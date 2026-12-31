@@ -1313,13 +1313,54 @@ pub fn restore_from_validated_envelope(
     }
 
     for pref in &envelope.payload.preferences {
-        if pref.key != "local_app_lock_enabled" {
+        if pref.key != "local_app_lock_enabled"
+            && pref.key != crate::sync::pairing::SYNC_ENABLED_PREF_KEY
+            && pref.key != crate::sync::pairing::SYNC_DEVICES_PREF_KEY
+        {
             tx.execute(
                 "INSERT INTO app_preferences (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 params![pref.key, pref.value],
             )
             .map_err(|e| format!("Restore preference failed: {e}"))?;
+        }
+    }
+
+    // Invalidate mobile sync sessions on database restore so stale phones cannot
+    // overwrite or recreate records against an older restored snapshot.
+    tx.execute(
+        "INSERT INTO app_preferences (key, value) VALUES (?1, 'false')
+         ON CONFLICT(key) DO UPDATE SET value = 'false'",
+        params![crate::sync::pairing::SYNC_ENABLED_PREF_KEY],
+    )
+    .map_err(|e| format!("Failed to disable mobile sync during restore: {e}"))?;
+
+    let existing_devices_raw: Option<String> = tx
+        .query_row(
+            "SELECT value FROM app_preferences WHERE key = ?1",
+            params![crate::sync::pairing::SYNC_DEVICES_PREF_KEY],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("Failed to read mobile devices during restore: {e}"))?;
+    if let Some(raw_devices) = existing_devices_raw {
+        if let Ok(mut devices) =
+            serde_json::from_str::<Vec<crate::sync::pairing::StoredPairedDevice>>(&raw_devices)
+        {
+            let revoked_now = Utc::now().to_rfc3339();
+            for dev in &mut devices {
+                if dev.revoked_at.is_none() {
+                    dev.revoked_at = Some(revoked_now.clone());
+                }
+            }
+            let updated_json = serde_json::to_string(&devices)
+                .map_err(|e| format!("Failed to serialize revoked devices on restore: {e}"))?;
+            tx.execute(
+                "INSERT INTO app_preferences (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![crate::sync::pairing::SYNC_DEVICES_PREF_KEY, updated_json],
+            )
+            .map_err(|e| format!("Failed to save revoked devices during restore: {e}"))?;
         }
     }
 
