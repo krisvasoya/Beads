@@ -177,6 +177,8 @@ export const translations = {
       printAmountWords: 'AMOUNT IN WORDS',
       printNotes: 'Notes',
       printSignatory: 'Authorised Signatory',
+      printDialogTip:
+        'If your printer dialog still shows date/URL edges, open More Settings and uncheck "Headers and footers".',
     },
     customers: {
       title: 'Customers',
@@ -560,6 +562,8 @@ export const translations = {
       printAmountWords: 'અંકે રૂપિયા શબ્દોમાં',
       printNotes: 'નોંધ',
       printSignatory: 'સહી / સિક્કો',
+      printDialogTip:
+        'જો પ્રિન્ટ ડાયલોગમાં તારીખ કે URL દેખાય, તો More Settings માં "Headers and footers" અનચેક કરો.',
     },
     customers: {
       title: 'ગ્રાહકો',

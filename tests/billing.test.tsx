@@ -69,18 +69,22 @@ describe('Phase 2 Counter Billing UI & A4 Print Isolation', () => {
     const printRoot = document.getElementById('shayona-print-root');
     expect(printRoot).not.toBeNull();
     const printText = printRoot?.textContent ?? '';
+    expect(printText).toContain('INVOICE');
+    expect(printText).toContain('SHAYONA BEADS');
+    expect(printText).toContain('INVOICE NO.');
+    expect(printText).toContain('DATE');
     expect(printText).toContain('BILLED TO');
-    expect(printText).toContain('Invoice No.');
-    expect(printText).toContain('Date');
     expect(printText).toContain('Item Description');
-    expect(printText).toContain('Grand Total');
+    expect(printText).toContain('TOTAL');
     expect(printText).toContain('₹375.00');
-    expect(printText).toContain('Thank you for your business!');
-    expect(printText).toContain('AUTHORIZED SIGNATORY');
-    // Strictly Grand Total ONLY on printed sheet (no Paid/Baki/Amount in Words/Gujarati/modal UI)
+    // Minimal B&W invoice: remove extras, payments, signatory, thank-you, app heading, Gujarati
+    expect(printText).not.toContain('Shayona Enterprise');
+    expect(printText).not.toContain('Wholesale & Retail Counter Billing');
     expect(printText).not.toContain('Paid Amount');
     expect(printText).not.toContain('Remaining Balance Due');
     expect(printText).not.toContain('Amount in Words');
+    expect(printText).not.toContain('Thank you for your business!');
+    expect(printText).not.toContain('AUTHORIZED SIGNATORY');
     expect(printText).not.toMatch(/[\u0A80-\u0AFF]/);
     expect(printText).not.toContain('Saved in local SQLite');
     expect(printText).not.toContain('Print A4 Invoice');

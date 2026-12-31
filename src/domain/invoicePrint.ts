@@ -30,7 +30,6 @@ export function formatInvoiceDate(dateString: string): string {
 
 export interface PrintableInvoiceModel {
   title: string;
-  subtitle: string;
   shopName: string;
   shopPhone: string;
   shopAddress: string;
@@ -38,7 +37,6 @@ export interface PrintableInvoiceModel {
   formattedDate: string;
   billedToLabel: string;
   partyName: string;
-  partyPhone: string;
   items: {
     index: number;
     description: string;
@@ -46,16 +44,22 @@ export interface PrintableInvoiceModel {
     ratePaise: number;
     amountPaise: number;
   }[];
+  totalLabel: string;
   grandTotalPaise: number;
-  notes: string;
-  thankYouText: string;
-  signatoryLabel: string;
+}
+
+function resolveInvoiceShopHeading(profile: ShopProfile | null): string {
+  const raw = (profile?.shopName || '').trim();
+  if (!raw || raw.toLowerCase() === 'shayona enterprise') {
+    return 'SHAYONA BEADS';
+  }
+  return raw.toUpperCase();
 }
 
 /**
- * Builds the customer-facing printable invoice view model.
- * Strictly English-only and displays Grand Total ONLY in the bill summary
- * (omits Paid Amount, Remaining Balance Due, and Amount in Words from paper output).
+ * Builds the minimal customer-facing printed A4 invoice view model.
+ * Strictly black-and-white English-only output displaying essential billing details:
+ * Header, Shop identity, Invoice No./Date, Billed To customer name, itemized table, and TOTAL.
  */
 export function buildPrintableInvoiceModel(
   invoice: InvoiceDetailRecord,
@@ -66,15 +70,13 @@ export function buildPrintableInvoiceModel(
 
   return {
     title: 'INVOICE',
-    subtitle: 'Wholesale & Retail Counter Billing',
-    shopName: (profile?.shopName || 'Shayona Enterprise').trim(),
+    shopName: resolveInvoiceShopHeading(profile),
     shopPhone: profile?.phone ? formatPhoneDisplay(profile.phone) : '',
     shopAddress: (profile?.address || '').trim(),
     invoiceNumber: invoice.invoiceNumber,
     formattedDate: formatInvoiceDate(invoice.invoiceDate),
     billedToLabel: 'BILLED TO',
     partyName: invoice.partyName,
-    partyPhone: invoice.partyPhone ? formatPhoneDisplay(invoice.partyPhone) : '',
     items: invoice.items.map((item, idx) => ({
       index: idx + 1,
       description: item.itemName,
@@ -82,9 +84,7 @@ export function buildPrintableInvoiceModel(
       ratePaise: item.rate,
       amountPaise: item.amount,
     })),
+    totalLabel: 'TOTAL',
     grandTotalPaise: invoice.totalAmount,
-    notes: (invoice.notes || '').trim(),
-    thankYouText: 'Thank you for your business!',
-    signatoryLabel: 'AUTHORIZED SIGNATORY',
   };
 }

@@ -118,15 +118,18 @@ describe('Phase 3 Invoices, Payments, Buyers, Expenses & Dashboard Integration',
     await waitFor(() => {
       const printRoot = document.getElementById('shayona-print-root');
       const text = printRoot?.textContent ?? '';
+      expect(text).toContain('SHAYONA BEADS');
       expect(text).toContain('INV-0001');
       expect(text).toContain('BILLED TO');
-      expect(text).toContain('Grand Total');
+      expect(text).toContain('TOTAL');
       expect(text).toContain('₹1,000.00');
+      expect(text).not.toContain('Shayona Enterprise');
+      expect(text).not.toContain('Wholesale & Retail');
       expect(text).not.toContain('Paid Amount');
       expect(text).not.toContain('Remaining Balance Due');
       expect(text).not.toContain('Amount in Words');
-      expect(text).toContain('Thank you for your business!');
-      expect(text).toContain('AUTHORIZED SIGNATORY');
+      expect(text).not.toContain('Thank you for your business!');
+      expect(text).not.toContain('AUTHORIZED SIGNATORY');
       expect(text).not.toMatch(/[\u0A80-\u0AFF]/);
       expect(printSpy).toHaveBeenCalled();
     });

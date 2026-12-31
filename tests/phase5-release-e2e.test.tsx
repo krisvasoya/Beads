@@ -88,14 +88,17 @@ describe('Phase 5 Final Shop E2E Workflow, USB Backup Restore & Security Control
     fireEvent.click(await screen.findByRole('button', { name: /A4 બિલ પ્રિન્ટ કરો/i }));
     await waitFor(() => expect(printSpy).toHaveBeenCalled());
     const printText = document.getElementById('shayona-print-root')?.textContent ?? '';
+    expect(printText).toContain('SHAYONA BEADS');
     expect(printText).toContain('BILLED TO');
-    expect(printText).toContain('Grand Total');
+    expect(printText).toContain('TOTAL');
     expect(printText).toContain('₹2,400.00');
+    expect(printText).not.toContain('Shayona Enterprise');
+    expect(printText).not.toContain('Wholesale & Retail');
     expect(printText).not.toContain('Paid Amount');
     expect(printText).not.toContain('Remaining Balance Due');
     expect(printText).not.toContain('Amount in Words');
-    expect(printText).toContain('Thank you for your business!');
-    expect(printText).toContain('AUTHORIZED SIGNATORY');
+    expect(printText).not.toContain('Thank you for your business!');
+    expect(printText).not.toContain('AUTHORIZED SIGNATORY');
     expect(printText).not.toMatch(/[\u0A80-\u0AFF]/);
 
     // Switch back to EN while verifying Gujarati localization was active

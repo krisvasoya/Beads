@@ -105,30 +105,35 @@ export function InvoiceReceiptModal({
         </div>
 
         {/* Modal Footer (hidden in print) */}
-        <div className="flex items-center justify-end gap-3 border-t border-[var(--shayona-border)] px-6 py-4 bg-[var(--shayona-surface)]">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-[var(--shayona-border)] px-4 py-2 text-sm font-medium hover:bg-[var(--shayona-surface-subtle)]"
-          >
-            {t.receipt.closeBtn}
-          </button>
-          <button
-            type="button"
-            onClick={onNewBill}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] px-4 py-2 text-sm font-semibold hover:opacity-90"
-          >
-            <Plus className="h-4 w-4" />
-            {t.receipt.newBillBtn}
-          </button>
-          <button
-            type="button"
-            onClick={onPrint}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--shayona-accent)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
-          >
-            <Printer className="h-4 w-4" />
-            {t.receipt.printBillBtn}
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--shayona-border)] px-6 py-4 bg-[var(--shayona-surface)]">
+          <p className="text-[11px] text-[var(--shayona-text-muted)]">
+            {t.receipt.printDialogTip}
+          </p>
+          <div className="flex items-center gap-3 ml-auto">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-[var(--shayona-border)] px-4 py-2 text-sm font-medium hover:bg-[var(--shayona-surface-subtle)]"
+            >
+              {t.receipt.closeBtn}
+            </button>
+            <button
+              type="button"
+              onClick={onNewBill}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--shayona-border)] bg-[var(--shayona-surface-subtle)] px-4 py-2 text-sm font-semibold hover:opacity-90"
+            >
+              <Plus className="h-4 w-4" />
+              {t.receipt.newBillBtn}
+            </button>
+            <button
+              type="button"
+              onClick={onPrint}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--shayona-accent)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+            >
+              <Printer className="h-4 w-4" />
+              {t.receipt.printBillBtn}
+            </button>
+          </div>
         </div>
       </div>
     </div>

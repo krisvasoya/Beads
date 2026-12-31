@@ -154,18 +154,25 @@ describe('Phase 2 Repository Invariants (User Isolation, Safe Delete, Print Mode
     });
 
     const printable = buildPrintableInvoiceModel(inv, profile, 'gu');
+    expect(printable.title).toBe('INVOICE');
+    expect(printable.shopName).toBe('SHAYONA BEADS');
     expect(printable.billedToLabel).toBe('BILLED TO');
+    expect(printable.totalLabel).toBe('TOTAL');
     expect(printable.grandTotalPaise).toBe(30600000);
-    expect(printable.thankYouText).toBe('Thank you for your business!');
-    expect(printable.signatoryLabel).toBe('AUTHORIZED SIGNATORY');
+    expect('subtitle' in printable).toBe(false);
+    expect('notes' in printable).toBe(false);
+    expect('thankYouText' in printable).toBe(false);
+    expect('signatoryLabel' in printable).toBe(false);
     expect('statusValue' in printable).toBe(false);
     expect('paidAmountPaise' in printable).toBe(false);
     expect('remainingAmountPaise' in printable).toBe(false);
     expect('wordsEn' in printable).toBe(false);
     expect('wordsGu' in printable).toBe(false);
     expect('amountInWordsLabel' in printable).toBe(false);
-    // Zero Gujarati Unicode characters anywhere in printed invoice model
-    expect(JSON.stringify(printable)).not.toMatch(/[\u0A80-\u0AFF]/);
+    // Zero Gujarati Unicode characters & zero repeated Shayona Enterprise title
+    const json = JSON.stringify(printable);
+    expect(json).not.toMatch(/[\u0A80-\u0AFF]/);
+    expect(json).not.toContain('Shayona Enterprise');
   });
 });
 

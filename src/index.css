@@ -211,7 +211,7 @@ html.dark {
 
 @page {
   size: A4 portrait;
-  margin: 12mm;
+  margin: 0;
 }
 
 @media print {
@@ -233,7 +233,8 @@ html.dark {
     display: block !important;
     width: 100% !important;
     margin: 0 !important;
-    padding: 0 !important;
+    padding: 12mm !important;
+    box-sizing: border-box !important;
     background: #ffffff !important;
     color: #000000 !important;
   }
@@ -244,6 +245,12 @@ html.dark {
     margin: 0 !important;
     width: 100% !important;
     max-width: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .print-invoice-table {
+    page-break-inside: auto;
   }
 
   .print-invoice-table thead {
@@ -252,7 +259,7 @@ html.dark {
 
   .print-invoice-table tr,
   .print-avoid-break {
-    break-inside: avoid;
     page-break-inside: avoid;
+    break-inside: avoid;
   }
 }

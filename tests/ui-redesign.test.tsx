@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { DatePicker, DateRangePicker } from '@/components/ui/DatePicker';
 import { Dropdown } from '@/components/ui/Dropdown';
+import { PrintableInvoiceSheet } from '@/components/invoices/PrintableInvoiceSheet';
 import { SalesAnalyticsCharts } from '@/features/dashboard/SalesAnalyticsCharts';
 import { DEFAULT_LOCAL_USER_ID, dbService, resetPreviewStoreForTests } from '@/services/db.service';
 import { useLanguage, useLanguageStore } from '@/localization';
@@ -211,5 +212,97 @@ describe('Shayona Enterprise UI/UX Redesign Verification', () => {
 
     // Ensure dbService reference keeps clean isolation even when unused above
     expect(typeof dbService.getDashboardSummary).toBe('function');
+  });
+
+  it('renders minimal black-and-white PrintableInvoiceSheet with long customer name, multiple rows, and large total', () => {
+    const longName =
+      'Shree Ganeshbhai Hargovindbhai Patel Wholesale Glass Beads & Embroidery House Surat';
+    render(
+      <PrintableInvoiceSheet
+        profile={{
+          id: 'p1',
+          name: 'Owner',
+          email: null,
+          phone: '+919898967433',
+          shopName: 'Shayona Enterprise',
+          address: null,
+          language: 'en',
+          createdAt: '',
+          updatedAt: '',
+        }}
+        invoice={{
+          id: 'inv-99',
+          userId: DEFAULT_LOCAL_USER_ID,
+          invoiceNumber: 'INV-0099',
+          partyType: 'CUSTOMER',
+          partyId: 'c1',
+          partyName: longName,
+          partyPhone: '+919825098250',
+          invoiceDate: '2026-12-31',
+          totalAmount: 8270300,
+          paidAmount: 2000000,
+          remainingAmount: 6270300,
+          notes: 'Urgent delivery before 6 PM',
+          items: [
+            {
+              id: 'i1',
+              invoiceId: 'inv-99',
+              itemName: 'Czech Seed Beads 11/0 Transparent Ruby Red',
+              quantity: 12,
+              rate: 250000,
+              amount: 3000000,
+              createdAt: '',
+            },
+            {
+              id: 'i2',
+              invoiceId: 'inv-99',
+              itemName: 'Metallic Bugle Tubes Silver 3mm',
+              quantity: 8.5,
+              rate: 320000,
+              amount: 2720000,
+              createdAt: '',
+            },
+            {
+              id: 'i3',
+              invoiceId: 'inv-99',
+              itemName: 'Sequins Mirror Round 4mm Pack',
+              quantity: 5,
+              rate: 510060,
+              amount: 2550300,
+              createdAt: '',
+            },
+          ],
+          payments: [],
+          createdAt: '',
+          updatedAt: '',
+        }}
+      />,
+    );
+
+    const sheet = screen.getByTestId('printable-invoice-sheet');
+    const text = sheet.textContent ?? '';
+    expect(text).toContain('INVOICE');
+    expect(text).toContain('SHAYONA BEADS');
+    expect(text).toContain('INVOICE NO.');
+    expect(text).toContain('INV-0099');
+    expect(text).toContain('DATE');
+    expect(text).toContain('31 Dec 2026');
+    expect(text).toContain('BILLED TO');
+    expect(text).toContain(longName);
+    expect(text).toContain('Czech Seed Beads 11/0 Transparent Ruby Red');
+    expect(text).toContain('Sequins Mirror Round 4mm Pack');
+    expect(text).toContain('TOTAL');
+    expect(text).toContain('₹82,703.00');
+
+    // Removed elements must NEVER appear on printed invoice
+    expect(text).not.toContain('Shayona Enterprise');
+    expect(text).not.toContain('Wholesale & Retail Counter Billing');
+    expect(text).not.toContain('Paid Amount');
+    expect(text).not.toContain('Remaining Balance Due');
+    expect(text).not.toContain('Amount in Words');
+    expect(text).not.toContain('Thank you for your business');
+    expect(text).not.toContain('AUTHORIZED SIGNATORY');
+    expect(text).not.toContain('Urgent delivery before 6 PM');
+    expect(text).not.toMatch(/[\u0A80-\u0AFF]/);
   });
 });
