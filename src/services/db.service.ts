@@ -25,6 +25,9 @@ import {
   InvoiceSummary,
   LocalAuthStatus,
   LocalOperatorInfo,
+  MobileSyncStatus,
+  PairedDeviceSummary,
+  PairNewDeviceResponse,
   PaymentRecord,
   ProductInput,
   ProductRecord,
@@ -90,6 +93,8 @@ interface PreviewState {
   lockedUntilMs: number;
   backupHistory: BackupHistoryRecord[];
   backupFiles: Map<string, string>;
+  mobileSyncEnabled: boolean;
+  pairedDevices: (PairedDeviceSummary & { tokenHash: string })[];
 }
 
 const previewState: PreviewState = {
@@ -107,6 +112,8 @@ const previewState: PreviewState = {
   lockedUntilMs: 0,
   backupHistory: [],
   backupFiles: new Map(),
+  mobileSyncEnabled: false,
+  pairedDevices: [],
 };
 
 export function resetPreviewStoreForTests(): void {
@@ -118,6 +125,8 @@ export function resetPreviewStoreForTests(): void {
   previewState.payments.clear();
   previewState.expenses.clear();
   previewState.preferences.clear();
+  previewState.mobileSyncEnabled = false;
+  previewState.pairedDevices = [];
   previewState.operators.clear();
   previewState.appLockEnabled = false;
   previewState.failedAttempts = 0;
@@ -1588,5 +1597,84 @@ export const dbService = {
       integrityOk: true,
       restoredAt: nowIso(),
     };
+  },
+
+  // ==============================================================================
+  // Mobile LAN Sync & Pairing (Phase 1)
+  // ==============================================================================
+
+  async syncGetStatus(): Promise<MobileSyncStatus> {
+    if (isTauriRuntime()) {
+      return invoke<MobileSyncStatus>('sync_get_status');
+    }
+    return {
+      enabled: previewState.mobileSyncEnabled,
+      port: 8787,
+      localIp: '192.168.1.100',
+      devices: previewState.pairedDevices.map(({ tokenHash: _h, ...summary }) => summary),
+    };
+  },
+
+  async syncSetEnabled(enabled: boolean): Promise<MobileSyncStatus> {
+    if (isTauriRuntime()) {
+      return invoke<MobileSyncStatus>('sync_set_enabled', { enabled });
+    }
+    previewState.mobileSyncEnabled = enabled;
+    return this.syncGetStatus();
+  },
+
+  async syncPairNewDevice(deviceName: string): Promise<PairNewDeviceResponse> {
+    if (isTauriRuntime()) {
+      return invoke<PairNewDeviceResponse>('sync_pair_new_device', { deviceName });
+    }
+    const cleanName = deviceName.trim() || 'Counter Phone';
+    let idx = 1;
+    while (previewState.pairedDevices.some((d) => d.prefix === `M${idx}`)) {
+      idx += 1;
+    }
+    const prefix = `M${idx}`;
+    const token = `${makeUuid().replace(/-/g, '')}${makeUuid().replace(/-/g, '')}`;
+    const tokenHash = await computeSha256Hex(token);
+    const createdAt = nowIso();
+    const device: PairedDeviceSummary = {
+      id: makeUuid(),
+      deviceName: cleanName,
+      prefix,
+      createdAt,
+      revokedAt: null,
+      lastSyncAt: null,
+      active: true,
+    };
+    previewState.pairedDevices.push({ ...device, tokenHash });
+    const profile = await this.getProfile(DEFAULT_LOCAL_USER_ID);
+    const qrPayloadJson = JSON.stringify({
+      ip: '192.168.1.100',
+      port: 8787,
+      token,
+      prefix,
+      shopName: profile.shopName,
+    });
+    const qrSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="220" height="220"><rect width="120" height="120" fill="#ffffff"/><rect x="14" y="14" width="28" height="28" fill="#111111"/><rect x="78" y="14" width="28" height="28" fill="#111111"/><rect x="14" y="78" width="28" height="28" fill="#111111"/><rect x="52" y="52" width="16" height="16" fill="#111111"/></svg>`;
+    return {
+      device,
+      token,
+      qrPayloadJson,
+      qrSvg,
+      localIp: '192.168.1.100',
+      port: 8787,
+    };
+  },
+
+  async syncRevokeDevice(deviceId: string): Promise<MobileSyncStatus> {
+    if (isTauriRuntime()) {
+      return invoke<MobileSyncStatus>('sync_revoke_device', { deviceId });
+    }
+    const target = previewState.pairedDevices.find((d) => d.id === deviceId);
+    if (!target) throw new Error('Paired device not found.');
+    if (!target.revokedAt) {
+      target.revokedAt = nowIso();
+      target.active = false;
+    }
+    return this.syncGetStatus();
   },
 };

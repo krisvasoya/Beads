@@ -1,5 +1,6 @@
 pub mod db;
 pub mod pdf_export;
+pub mod sync;
 
 use serde::Serialize;
 use tauri::Manager;
@@ -152,8 +153,13 @@ pub fn run() {
                 &default_backup_dir,
                 legacy_db_path.as_deref(),
             )?;
+            let conn_arc = std::sync::Arc::new(std::sync::Mutex::new(conn));
+            sync::server::spawn_sync_server(
+                app.handle().clone(),
+                std::sync::Arc::clone(&conn_arc),
+            );
             app.manage(db::DbState {
-                conn: std::sync::Mutex::new(conn),
+                conn: conn_arc,
                 db_path,
                 default_backup_dir,
             });
@@ -211,6 +217,10 @@ pub fn run() {
             db::backup::backup_inspect_content,
             db::backup::backup_restore_file,
             db::backup::backup_restore_content,
+            sync::sync_get_status,
+            sync::sync_set_enabled,
+            sync::sync_pair_new_device,
+            sync::sync_revoke_device,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Shayona Desktop");
