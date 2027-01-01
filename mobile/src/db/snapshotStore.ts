@@ -2,6 +2,7 @@ import type {
   DashboardSummaryData,
   InvoiceDetailData,
   InvoiceListRow,
+  OutboxStatus,
   PartyDetailData,
   PartyPaymentRow,
   PartySummaryRow,
@@ -266,6 +267,7 @@ export async function listInvoices(
     updated_at: string;
     party_name: string;
     party_phone: string | null;
+    outbox_status: OutboxStatus | null;
   }>(
     `SELECT
        i.id, i.invoice_number, i.party_type, i.party_id, i.invoice_date,
@@ -277,7 +279,8 @@ export async function listInvoices(
        CASE
          WHEN i.party_type = 'CUSTOMER' THEN c.phone
          ELSE b.phone
-       END AS party_phone
+       END AS party_phone,
+       (SELECT o.status FROM sync_outbox o WHERE o.entity = 'invoice' AND o.entity_id = i.id AND o.action = 'create' LIMIT 1) AS outbox_status
      FROM invoices i
      LEFT JOIN customers c ON i.party_type = 'CUSTOMER' AND c.id = i.party_id
      LEFT JOIN buyers b ON i.party_type = 'BUYER' AND b.id = i.party_id
@@ -300,6 +303,8 @@ export async function listInvoices(
     updatedAt: r.updated_at,
     partyName: r.party_name,
     partyPhone: r.party_phone,
+    outboxStatus: r.outbox_status,
+    notOnLaptop: Boolean(r.outbox_status),
   }));
 }
 
@@ -321,6 +326,7 @@ export async function getInvoiceDetail(
     updated_at: string;
     party_name: string;
     party_phone: string | null;
+    outbox_status: OutboxStatus | null;
   }>(
     `SELECT
        i.id, i.invoice_number, i.party_type, i.party_id, i.invoice_date,
@@ -332,7 +338,8 @@ export async function getInvoiceDetail(
        CASE
          WHEN i.party_type = 'CUSTOMER' THEN c.phone
          ELSE b.phone
-       END AS party_phone
+       END AS party_phone,
+       (SELECT o.status FROM sync_outbox o WHERE o.entity = 'invoice' AND o.entity_id = i.id AND o.action = 'create' LIMIT 1) AS outbox_status
      FROM invoices i
      LEFT JOIN customers c ON i.party_type = 'CUSTOMER' AND c.id = i.party_id
      LEFT JOIN buyers b ON i.party_type = 'BUYER' AND b.id = i.party_id
@@ -366,11 +373,13 @@ export async function getInvoiceDetail(
     notes: string | null;
     created_at: string;
     updated_at: string;
+    outbox_status: OutboxStatus | null;
   }>(
-    `SELECT id, invoice_id, amount, payment_date, notes, created_at, updated_at
-     FROM payments
-     WHERE invoice_id = ?
-     ORDER BY payment_date DESC, created_at DESC`,
+    `SELECT p.id, p.invoice_id, p.amount, p.payment_date, p.notes, p.created_at, p.updated_at,
+            (SELECT o.status FROM sync_outbox o WHERE o.entity = 'payment' AND o.entity_id = p.id AND o.action = 'create' LIMIT 1) AS outbox_status
+     FROM payments p
+     WHERE p.invoice_id = ?
+     ORDER BY p.payment_date DESC, p.created_at DESC`,
     [invoiceId],
   );
 
@@ -389,6 +398,8 @@ export async function getInvoiceDetail(
       updatedAt: row.updated_at,
       partyName: row.party_name,
       partyPhone: row.party_phone,
+      outboxStatus: row.outbox_status,
+      notOnLaptop: Boolean(row.outbox_status),
     },
     items: itemRows.map(
       (it): SnapshotInvoiceItemRow => ({
@@ -410,6 +421,8 @@ export async function getInvoiceDetail(
         notes: pay.notes,
         createdAt: pay.created_at,
         updatedAt: pay.updated_at,
+        outboxStatus: pay.outbox_status,
+        notOnLaptop: Boolean(pay.outbox_status),
       }),
     ),
   };
@@ -742,6 +755,7 @@ export async function getDashboardSummary(
     updated_at: string;
     party_name: string;
     party_phone: string | null;
+    outbox_status: OutboxStatus | null;
   }>(
     `SELECT
        i.id, i.invoice_number, i.party_type, i.party_id, i.invoice_date,
@@ -753,7 +767,8 @@ export async function getDashboardSummary(
        CASE
          WHEN i.party_type = 'CUSTOMER' THEN c.phone
          ELSE b.phone
-       END AS party_phone
+       END AS party_phone,
+       (SELECT o.status FROM sync_outbox o WHERE o.entity = 'invoice' AND o.entity_id = i.id AND o.action = 'create' LIMIT 1) AS outbox_status
      FROM invoices i
      LEFT JOIN customers c ON i.party_type = 'CUSTOMER' AND c.id = i.party_id
      LEFT JOIN buyers b ON i.party_type = 'BUYER' AND b.id = i.party_id
@@ -783,6 +798,7 @@ export async function getDashboardSummary(
     payment_date: string;
     notes: string | null;
     created_at: string;
+    outbox_status: OutboxStatus | null;
   }>(
     `SELECT
        p.id, p.invoice_id, i.invoice_number, i.party_type,
@@ -790,7 +806,8 @@ export async function getDashboardSummary(
          WHEN i.party_type = 'CUSTOMER' THEN COALESCE(c.name, 'Customer')
          ELSE COALESCE(b.name, 'Buyer')
        END AS party_name,
-       p.amount, p.payment_date, p.notes, p.created_at
+       p.amount, p.payment_date, p.notes, p.created_at,
+       (SELECT o.status FROM sync_outbox o WHERE o.entity = 'payment' AND o.entity_id = p.id AND o.action = 'create' LIMIT 1) AS outbox_status
      FROM payments p
      INNER JOIN invoices i ON i.id = p.invoice_id
      LEFT JOIN customers c ON i.party_type = 'CUSTOMER' AND c.id = i.party_id
@@ -826,6 +843,8 @@ export async function getDashboardSummary(
       updatedAt: r.updated_at,
       partyName: r.party_name,
       partyPhone: r.party_phone,
+      outboxStatus: r.outbox_status,
+      notOnLaptop: Boolean(r.outbox_status),
     })),
     recentPayments: recentPayRows.map((r) => ({
       id: r.id,
@@ -837,6 +856,8 @@ export async function getDashboardSummary(
       paymentDate: r.payment_date,
       notes: r.notes,
       createdAt: r.created_at,
+      outboxStatus: r.outbox_status,
+      notOnLaptop: Boolean(r.outbox_status),
     })),
   };
 }

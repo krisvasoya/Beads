@@ -234,6 +234,19 @@ export function DashboardScreen({
                         tone={inv.remainingAmount === 0 ? 'jama' : 'baki'}
                         palette={palette}
                       />
+                      {inv.outboxStatus === 'CONFLICT' || inv.outboxStatus === 'REJECTED' ? (
+                        <StatusBadge
+                          label={t.common.notOnLaptop}
+                          tone="baki"
+                          palette={palette}
+                        />
+                      ) : inv.outboxStatus ? (
+                        <StatusBadge
+                          label={t.common.pendingSync}
+                          tone="expense"
+                          palette={palette}
+                        />
+                      ) : null}
                     </View>
                     <Text style={[styles.amountText, { color: palette.text }]}>
                       {formatCurrency(inv.totalAmount)}
@@ -264,9 +277,18 @@ export function DashboardScreen({
               <Pressable key={pay.id} onPress={() => onOpenInvoice(pay.invoiceId)}>
                 <Card palette={palette} style={styles.rowCard}>
                   <View style={styles.rowTop}>
-                    <Text style={[styles.rowPrimary, { color: palette.text }]}>
-                      #{pay.invoiceNumber} · {pay.partyName}
-                    </Text>
+                    <View style={styles.rowLeft}>
+                      <Text style={[styles.rowPrimary, { color: palette.text }]}>
+                        #{pay.invoiceNumber} · {pay.partyName}
+                      </Text>
+                      {pay.outboxStatus === 'CONFLICT' || pay.outboxStatus === 'REJECTED' ? (
+                        <StatusBadge
+                          label={t.common.notOnLaptop}
+                          tone="baki"
+                          palette={palette}
+                        />
+                      ) : null}
+                    </View>
                     <Text style={[styles.amountText, { color: palette.jama }]}>
                       +{formatCurrency(pay.amount)}
                     </Text>

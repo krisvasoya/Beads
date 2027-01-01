@@ -17,7 +17,18 @@ import type { MobileTranslation } from '../localization/translations';
 import type { AppLanguage, ThemeMode } from '../services/pairingStore';
 import type { SyncErrorCode } from '../services/syncClient';
 import type { ShayonaPalette } from '../theme/tokens';
-import type { OutboxEntryRow, StoredPairingConfig } from '../types/sync';
+import type {
+  ConflictComparison,
+  DiscardImpact,
+  OutboxEntryRow,
+  StoredPairingConfig,
+} from '../types/sync';
+
+export interface AttentionViewItem {
+  entry: OutboxEntryRow;
+  comparison: ConflictComparison;
+  discardImpact: DiscardImpact;
+}
 
 interface SyncScreenProps {
   pairing: StoredPairingConfig | null;
@@ -25,7 +36,7 @@ interface SyncScreenProps {
   syncing: boolean;
   checkingPing: boolean;
   pendingCount: number;
-  attentionEntries: OutboxEntryRow[];
+  attentionItems: AttentionViewItem[];
   statusMessage: { type: 'success' | 'error'; text: string } | null;
   language: AppLanguage;
   themeMode: ThemeMode;
@@ -34,6 +45,8 @@ interface SyncScreenProps {
   onPairQrRaw: (rawJson: string) => Promise<void>;
   onSyncNow: () => Promise<void>;
   onTestPing: () => Promise<void>;
+  onKeepMine: (outboxId: string) => Promise<void>;
+  onKeepLaptop: (outboxId: string) => Promise<void>;
   onRetryOutbox: (outboxId: string) => Promise<void>;
   onDismissOutbox: (outboxId: string) => Promise<void>;
   onUnpair: () => Promise<void>;
@@ -56,7 +69,7 @@ export function SyncScreen({
   syncing,
   checkingPing,
   pendingCount,
-  attentionEntries,
+  attentionItems,
   statusMessage,
   language,
   themeMode,
@@ -65,6 +78,8 @@ export function SyncScreen({
   onPairQrRaw,
   onSyncNow,
   onTestPing,
+  onKeepMine,
+  onKeepLaptop,
   onRetryOutbox,
   onDismissOutbox,
   onUnpair,
@@ -99,7 +114,7 @@ export function SyncScreen({
   };
 
   const confirmUnpair = () => {
-    const hasUnsynced = pendingCount + attentionEntries.length > 0;
+    const hasUnsynced = pendingCount + attentionItems.length > 0;
     Alert.alert(
       t.sync.unpairConfirmTitle,
       hasUnsynced ? t.sync.unpairPendingWarning : t.sync.unpairConfirmMsg,
@@ -108,6 +123,17 @@ export function SyncScreen({
         { text: t.sync.unpairBtn, style: 'destructive', onPress: () => void onUnpair() },
       ],
     );
+  };
+
+  const confirmDiscard = (item: AttentionViewItem) => {
+    Alert.alert(t.sync.discardConfirmTitle, item.discardImpact.summary, [
+      { text: t.sync.cancel, style: 'cancel' },
+      {
+        text: t.sync.discardConfirmAction,
+        style: 'destructive',
+        onPress: () => void onDismissOutbox(item.entry.id),
+      },
+    ]);
   };
 
   return (
@@ -241,60 +267,113 @@ export function SyncScreen({
 
       {/* Needs attention (conflicts & rejections are NEVER discarded silently) */}
       <Text style={[styles.sectionTitle, { color: palette.text }]}>
-        {t.sync.needsAttentionTitle} ({attentionEntries.length})
+        {t.sync.needsAttentionTitle} ({attentionItems.length})
       </Text>
-      {attentionEntries.length === 0 ? (
+      {attentionItems.length === 0 ? (
         <EmptyState
           icon="checkmark-done-outline"
           title={t.sync.needsAttentionEmpty}
           palette={palette}
         />
       ) : (
-        attentionEntries.map((entry) => (
-          <Card
-            key={entry.id}
-            palette={palette}
-            style={{ ...styles.card, borderColor: palette.bakiBorder }}
-          >
-            <View style={styles.statusRow}>
-              <Text style={[styles.attentionTitle, { color: palette.text }]}>
-                {entry.entity.toUpperCase()} · {entry.action.toUpperCase()}
+        attentionItems.map((item) => {
+          const { entry, comparison } = item;
+          const isConflict = entry.status === 'CONFLICT';
+          return (
+            <Card
+              key={entry.id}
+              palette={palette}
+              style={{ ...styles.card, borderColor: palette.bakiBorder }}
+            >
+              <View style={styles.statusRow}>
+                <Text style={[styles.attentionTitle, { color: palette.text }]}>
+                  {entry.entity.toUpperCase()} · {entry.action.toUpperCase()}
+                </Text>
+                <StatusBadge
+                  label={isConflict ? t.sync.conflictBadge : t.sync.rejectedBadge}
+                  tone="baki"
+                  palette={palette}
+                />
+              </View>
+              <Text style={[styles.attentionErr, { color: palette.baki }]}>
+                {entry.errorMessage ?? 'Sync rejected by desktop.'}
               </Text>
-              <StatusBadge
-                label={entry.status === 'CONFLICT' ? t.sync.conflictBadge : t.sync.rejectedBadge}
-                tone="baki"
-                palette={palette}
-              />
-            </View>
-            <Text style={[styles.attentionErr, { color: palette.baki }]}>
-              {entry.errorMessage ?? 'Sync rejected by desktop.'}
-            </Text>
-            <View style={styles.attentionActions}>
-              <Pressable
-                onPress={() => void onRetryOutbox(entry.id)}
-                style={[
-                  styles.smallBtn,
-                  { backgroundColor: palette.accentSoft, borderColor: palette.primary },
-                ]}
-              >
-                <Text style={[styles.smallBtnText, { color: palette.accentText }]}>
-                  {t.sync.retryBtn}
+
+              {isConflict ? (
+                <View
+                  style={[
+                    styles.versionCompareBox,
+                    { backgroundColor: palette.surfaceSubtle, borderColor: palette.border },
+                  ]}
+                >
+                  <Text style={[styles.versionLine, { color: palette.text }]}>
+                    {t.sync.myVersionLabel}: {comparison.mineSummary}
+                  </Text>
+                  <Text style={[styles.versionLine, { color: palette.textSecondary }]}>
+                    {t.sync.laptopVersionLabel}:{' '}
+                    {comparison.laptopSummary ?? t.sync.deletedOnLaptop}
+                  </Text>
+                </View>
+              ) : (
+                <Text style={[styles.versionLine, { color: palette.textSecondary }]}>
+                  {comparison.mineSummary}
                 </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => void onDismissOutbox(entry.id)}
-                style={[
-                  styles.smallBtn,
-                  { backgroundColor: palette.surfaceSubtle, borderColor: palette.border },
-                ]}
-              >
-                <Text style={[styles.smallBtnText, { color: palette.textSecondary }]}>
-                  {t.sync.dismissBtn}
-                </Text>
-              </Pressable>
-            </View>
-          </Card>
-        ))
+              )}
+
+              <View style={styles.attentionActions}>
+                {isConflict ? (
+                  <>
+                    <Pressable
+                      onPress={() => void onKeepMine(entry.id)}
+                      style={[
+                        styles.smallBtn,
+                        { backgroundColor: palette.accentSoft, borderColor: palette.primary },
+                      ]}
+                    >
+                      <Text style={[styles.smallBtnText, { color: palette.accentText }]}>
+                        {t.sync.keepMineBtn}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => void onKeepLaptop(entry.id)}
+                      style={[
+                        styles.smallBtn,
+                        { backgroundColor: palette.surfaceSubtle, borderColor: palette.border },
+                      ]}
+                    >
+                      <Text style={[styles.smallBtnText, { color: palette.text }]}>
+                        {t.sync.keepLaptopBtn}
+                      </Text>
+                    </Pressable>
+                  </>
+                ) : (
+                  <Pressable
+                    onPress={() => void onRetryOutbox(entry.id)}
+                    style={[
+                      styles.smallBtn,
+                      { backgroundColor: palette.accentSoft, borderColor: palette.primary },
+                    ]}
+                  >
+                    <Text style={[styles.smallBtnText, { color: palette.accentText }]}>
+                      {t.sync.retryBtn}
+                    </Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  onPress={() => confirmDiscard(item)}
+                  style={[
+                    styles.smallBtn,
+                    { backgroundColor: palette.bakiBg, borderColor: palette.bakiBorder },
+                  ]}
+                >
+                  <Text style={[styles.smallBtnText, { color: palette.baki }]}>
+                    {t.sync.dismissBtn}
+                  </Text>
+                </Pressable>
+              </View>
+            </Card>
+          );
+        })
       )}
 
       {!isPaired ? (
@@ -468,7 +547,9 @@ const styles = StyleSheet.create({
   secondaryBtnText: { fontSize: 14, fontWeight: '600' },
   attentionTitle: { fontSize: 13, fontWeight: '700' },
   attentionErr: { fontSize: 12, lineHeight: 17 },
-  attentionActions: { flexDirection: 'row', gap: 8 },
+  versionCompareBox: { borderWidth: 1, borderRadius: 8, padding: 8, gap: 4 },
+  versionLine: { fontSize: 12, fontWeight: '600', lineHeight: 17 },
+  attentionActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   smallBtn: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
   smallBtnText: { fontSize: 12, fontWeight: '700' },
   scannerWrap: { gap: 10 },

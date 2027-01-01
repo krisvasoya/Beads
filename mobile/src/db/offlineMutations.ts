@@ -1,9 +1,15 @@
-import { computeLineAmountPaise } from '../domain/currency';
-import { outboxEntriesToSyncOperations } from '../domain/outboxMerge';
+import { computeLineAmountPaise, formatCurrency } from '../domain/currency';
+import {
+  MAX_SYNC_OPERATIONS,
+  outboxEntriesToSyncOperations,
+  syncOperationPriority,
+} from '../domain/outboxMerge';
 import { isValidIndianMobile } from '../domain/phone';
 import { generateUuid } from '../domain/uuid';
 import type {
+  ConflictComparison,
   CreateOfflineInvoiceInput,
+  DiscardImpact,
   ExpenseFormInput,
   InvoiceDetailData,
   OutboxAction,
@@ -847,7 +853,52 @@ export async function listOutboxEntries(
 
 export async function preparePendingSyncOperations(db: SqlExecutor): Promise<SyncOperationInput[]> {
   const pending = await listOutboxEntries(db, 'PENDING');
-  return outboxEntriesToSyncOperations(pending);
+  return outboxEntriesToSyncOperations(pending, MAX_SYNC_OPERATIONS);
+}
+
+/**
+ * Recovers any interrupted `IN_FLIGHT` entries back to `PENDING`, merges any pending
+ * entries, picks up to `limit` operations (default 500) in strict dependency order,
+ * and atomically marks only those selected entries `IN_FLIGHT` so edits/deletes made
+ * while the HTTP sync request is running create separate `PENDING` entries instead of
+ * being overwritten and lost when the old batch returns `"applied"`.
+ */
+export async function prepareNextSyncBatch(
+  db: SqlDatabase,
+  limit: number = MAX_SYNC_OPERATIONS,
+): Promise<SyncOperationInput[]> {
+  const now = nowIso();
+  const operations: SyncOperationInput[] = [];
+
+  await db.withTransactionAsync(async (txn) => {
+    await txn.runAsync(
+      "UPDATE sync_outbox SET status = 'PENDING', updated_at = ? WHERE status = 'IN_FLIGHT'",
+      [now],
+    );
+
+    const pending = await listOutboxEntries(txn, 'PENDING');
+    const selectedOps = outboxEntriesToSyncOperations(pending, limit);
+
+    for (const op of selectedOps) {
+      await txn.runAsync(
+        "UPDATE sync_outbox SET status = 'IN_FLIGHT', updated_at = ? WHERE id = ?",
+        [now, op.opId],
+      );
+      operations.push(op);
+    }
+  });
+
+  return operations;
+}
+
+export async function recoverInFlightOutbox(db: SqlDatabase): Promise<void> {
+  const now = nowIso();
+  await db.withTransactionAsync(async (txn) => {
+    await txn.runAsync(
+      "UPDATE sync_outbox SET status = 'PENDING', updated_at = ? WHERE status = 'IN_FLIGHT'",
+      [now],
+    );
+  });
 }
 
 export async function getOutboxCounts(
@@ -855,7 +906,7 @@ export async function getOutboxCounts(
 ): Promise<{ pending: number; attention: number }> {
   const row = await db.getFirstAsync<{ pending_cnt: number; attention_cnt: number }>(
     `SELECT
-       COALESCE(SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END), 0) AS pending_cnt,
+       COALESCE(SUM(CASE WHEN status IN ('PENDING', 'IN_FLIGHT') THEN 1 ELSE 0 END), 0) AS pending_cnt,
        COALESCE(SUM(CASE WHEN status IN ('CONFLICT', 'REJECTED') THEN 1 ELSE 0 END), 0) AS attention_cnt
      FROM sync_outbox`,
   );
@@ -875,11 +926,376 @@ export async function retryOutboxEntry(db: SqlDatabase, outboxId: string): Promi
   );
 }
 
-export async function dismissOutboxEntry(db: SqlDatabase, outboxId: string): Promise<void> {
+function summarizeOutboxAction(entry: OutboxEntryRow): string {
+  const payload = JSON.parse(entry.payloadJson) as Record<string, unknown>;
+  if (entry.action === 'delete') {
+    return 'Delete record';
+  }
+  if (entry.entity === 'customer' || entry.entity === 'buyer') {
+    const parts = [String(payload.name ?? '')];
+    if (payload.phone) parts.push(String(payload.phone));
+    if (payload.address) parts.push(String(payload.address));
+    return parts.filter(Boolean).join(' · ');
+  }
+  if (entry.entity === 'product') {
+    const rate = formatCurrency(Math.trunc(Number(payload.sellingRate ?? 0)));
+    return `${String(payload.name ?? '')} · ${rate} / ${String(payload.unit ?? '')}`;
+  }
+  if (entry.entity === 'expense') {
+    const amt = formatCurrency(Math.trunc(Number(payload.amount ?? 0)));
+    return `${String(payload.expenseDate ?? '')} · ${amt}`;
+  }
+  if (entry.entity === 'invoice') {
+    return `#${String(payload.invoiceNumber ?? '')} (${String(payload.invoiceDate ?? '')})`;
+  }
+  if (entry.entity === 'payment') {
+    return `${formatCurrency(Math.trunc(Number(payload.amount ?? 0)))} (${String(payload.paymentDate ?? '')})`;
+  }
+  return `${entry.entity}.${entry.action}`;
+}
+
+async function fetchLaptopRecordVersion(
+  db: SqlExecutor,
+  entity: OutboxEntity,
+  entityId: string,
+): Promise<{ summary: string; updatedAt: string } | null> {
+  if (entity === 'customer' || entity === 'buyer') {
+    const table = entity === 'customer' ? 'customers' : 'buyers';
+    const row = await db.getFirstAsync<{
+      name: string;
+      phone: string | null;
+      address: string | null;
+      updated_at: string;
+    }>(`SELECT name, phone, address, updated_at FROM ${table} WHERE id = ?`, [entityId]);
+    if (!row) return null;
+    return {
+      summary: [row.name, row.phone, row.address].filter(Boolean).join(' · '),
+      updatedAt: row.updated_at,
+    };
+  }
+  if (entity === 'product') {
+    const row = await db.getFirstAsync<{
+      name: string;
+      unit: string;
+      selling_rate: number;
+      updated_at: string;
+    }>('SELECT name, unit, selling_rate, updated_at FROM products WHERE id = ?', [entityId]);
+    if (!row) return null;
+    return {
+      summary: `${row.name} · ${formatCurrency(row.selling_rate)} / ${row.unit}`,
+      updatedAt: row.updated_at,
+    };
+  }
+  if (entity === 'expense') {
+    const row = await db.getFirstAsync<{
+      expense_date: string;
+      amount: number;
+      updated_at: string;
+    }>('SELECT expense_date, amount, updated_at FROM expenses WHERE id = ?', [entityId]);
+    if (!row) return null;
+    return {
+      summary: `${row.expense_date} · ${formatCurrency(row.amount)}`,
+      updatedAt: row.updated_at,
+    };
+  }
+  return null;
+}
+
+export async function getConflictComparison(
+  db: SqlExecutor,
+  entry: OutboxEntryRow,
+): Promise<ConflictComparison> {
+  const laptop = await fetchLaptopRecordVersion(db, entry.entity, entry.entityId);
+  return {
+    outboxId: entry.id,
+    entity: entry.entity,
+    action: entry.action,
+    mineSummary: summarizeOutboxAction(entry),
+    laptopSummary: laptop?.summary ?? null,
+    laptopUpdatedAt: laptop?.updatedAt ?? null,
+  };
+}
+
+export async function resolveConflictKeepMine(db: SqlDatabase, outboxId: string): Promise<void> {
+  const now = nowIso();
+  await db.withTransactionAsync(async (txn) => {
+    const row = await txn.getFirstAsync<{
+      id: string;
+      entity: string;
+      action: string;
+      entity_id: string;
+      base_updated_at: string | null;
+      payload_json: string;
+      status: string;
+      error_message: string | null;
+      created_at: string;
+      updated_at: string;
+    }>('SELECT * FROM sync_outbox WHERE id = ?', [outboxId]);
+    if (!row) return;
+
+    const entry = mapOutboxRow(row);
+    const laptop = await fetchLaptopRecordVersion(txn, entry.entity, entry.entityId);
+
+    if (!laptop && entry.action === 'delete') {
+      // Already deleted on laptop -> no-op, safe to remove conflict entry.
+      await txn.runAsync('DELETE FROM sync_outbox WHERE id = ?', [outboxId]);
+      return;
+    }
+
+    if (!laptop && entry.action === 'update') {
+      // Laptop deleted the record -> resend mine as a fresh create.
+      await txn.runAsync(
+        `UPDATE sync_outbox
+         SET action = 'create', base_updated_at = NULL, status = 'PENDING', error_message = NULL, updated_at = ?
+         WHERE id = ?`,
+        [now, outboxId],
+      );
+      await applySingleUnsyncedEntryOnExecutor(txn, {
+        ...entry,
+        action: 'create',
+        baseUpdatedAt: null,
+        status: 'PENDING',
+        updatedAt: now,
+      });
+      return;
+    }
+
+    // Resend mine using the current laptop `updatedAt` as `baseUpdatedAt`
+    await txn.runAsync(
+      `UPDATE sync_outbox
+       SET base_updated_at = ?, status = 'PENDING', error_message = NULL, updated_at = ?
+       WHERE id = ?`,
+      [laptop?.updatedAt ?? entry.baseUpdatedAt, now, outboxId],
+    );
+    await applySingleUnsyncedEntryOnExecutor(txn, {
+      ...entry,
+      baseUpdatedAt: laptop?.updatedAt ?? entry.baseUpdatedAt,
+      status: 'PENDING',
+      updatedAt: now,
+    });
+  });
+}
+
+export async function resolveConflictKeepLaptop(db: SqlDatabase, outboxId: string): Promise<void> {
   await db.runAsync('DELETE FROM sync_outbox WHERE id = ?', [outboxId]);
 }
 
-async function applySinglePendingEntryOnExecutor(
+async function findDependentInvoiceIds(
+  txn: SqlExecutor,
+  partyType: PartyType,
+  partyId: string,
+): Promise<Array<{ id: string; invoiceNumber: string; totalAmount: number }>> {
+  const byId = new Map<string, { id: string; invoiceNumber: string; totalAmount: number }>();
+
+  const localInvoices = await txn.getAllAsync<{
+    id: string;
+    invoice_number: string;
+    total_amount: number;
+  }>('SELECT id, invoice_number, total_amount FROM invoices WHERE party_type = ? AND party_id = ?', [
+    partyType,
+    partyId,
+  ]);
+  for (const inv of localInvoices) {
+    byId.set(inv.id, {
+      id: inv.id,
+      invoiceNumber: inv.invoice_number,
+      totalAmount: inv.total_amount,
+    });
+  }
+
+  const outboxInvs = await txn.getAllAsync<{ entity_id: string; payload_json: string }>(
+    "SELECT entity_id, payload_json FROM sync_outbox WHERE entity = 'invoice' AND action = 'create'",
+  );
+  for (const ob of outboxInvs) {
+    const payload = JSON.parse(ob.payload_json) as {
+      partyType?: string;
+      partyId?: string;
+      invoiceNumber?: string;
+      items?: Array<{ quantity: number; rate: number }>;
+    };
+    if ((payload.partyType ?? 'CUSTOMER') === partyType && payload.partyId === partyId) {
+      if (!byId.has(ob.entity_id)) {
+        const total = (payload.items ?? []).reduce(
+          (sum, it) => sum + computeLineAmountPaise(it.quantity, it.rate),
+          0,
+        );
+        byId.set(ob.entity_id, {
+          id: ob.entity_id,
+          invoiceNumber: payload.invoiceNumber ?? ob.entity_id,
+          totalAmount: total,
+        });
+      }
+    }
+  }
+
+  return Array.from(byId.values());
+}
+
+export async function inspectDiscardImpact(
+  db: SqlExecutor,
+  outboxId: string,
+): Promise<DiscardImpact> {
+  const row = await db.getFirstAsync<{
+    id: string;
+    entity: string;
+    action: string;
+    entity_id: string;
+    base_updated_at: string | null;
+    payload_json: string;
+    status: string;
+    error_message: string | null;
+    created_at: string;
+    updated_at: string;
+  }>('SELECT * FROM sync_outbox WHERE id = ?', [outboxId]);
+  if (!row) {
+    return {
+      outboxId,
+      dependentInvoicesCount: 0,
+      dependentPaymentsCount: 0,
+      summary: 'Nothing to discard.',
+    };
+  }
+  const entry = mapOutboxRow(row);
+  const baseDesc = `${entry.entity.toUpperCase()} (${entry.action}): ${summarizeOutboxAction(entry)}`;
+
+  if ((entry.entity === 'customer' || entry.entity === 'buyer') && entry.action === 'create') {
+    const partyType: PartyType = entry.entity === 'customer' ? 'CUSTOMER' : 'BUYER';
+    const depInvs = await findDependentInvoiceIds(txnAlias(db), partyType, entry.entityId);
+    if (depInvs.length > 0) {
+      const billLabels = depInvs
+        .map((i) => `#${i.invoiceNumber} (${formatCurrency(i.totalAmount)})`)
+        .join(', ');
+      return {
+        outboxId,
+        dependentInvoicesCount: depInvs.length,
+        dependentPaymentsCount: 0,
+        summary: `${baseDesc}. Also removes ${depInvs.length} dependent unsynced bill(s): ${billLabels}.`,
+      };
+    }
+  }
+
+  if (entry.entity === 'invoice' && entry.action === 'create') {
+    const depPays = await db.getAllAsync<{ entity_id: string }>(
+      "SELECT entity_id, payload_json FROM sync_outbox WHERE entity = 'payment' AND action = 'create'",
+    );
+    let payCount = 0;
+    for (const p of depPays) {
+      const payload = JSON.parse((p as unknown as { payload_json: string }).payload_json) as {
+        invoiceId?: string;
+      };
+      if (payload.invoiceId === entry.entityId) payCount += 1;
+    }
+    return {
+      outboxId,
+      dependentInvoicesCount: 0,
+      dependentPaymentsCount: payCount,
+      summary:
+        payCount > 0
+          ? `${baseDesc}. Also discards ${payCount} linked payment(s).`
+          : `${baseDesc} will be permanently lost from this phone.`,
+    };
+  }
+
+  return {
+    outboxId,
+    dependentInvoicesCount: 0,
+    dependentPaymentsCount: 0,
+    summary: `${baseDesc} will be permanently lost from this phone.`,
+  };
+}
+
+function txnAlias(db: SqlExecutor): SqlExecutor {
+  return db;
+}
+
+export async function dismissOutboxEntry(db: SqlDatabase, outboxId: string): Promise<void> {
+  await db.withTransactionAsync(async (txn) => {
+    const row = await txn.getFirstAsync<{
+      id: string;
+      entity: string;
+      action: string;
+      entity_id: string;
+      base_updated_at: string | null;
+      payload_json: string;
+      status: string;
+      error_message: string | null;
+      created_at: string;
+      updated_at: string;
+    }>('SELECT * FROM sync_outbox WHERE id = ?', [outboxId]);
+    if (!row) return;
+    const entry = mapOutboxRow(row);
+
+    if ((entry.entity === 'customer' || entry.entity === 'buyer') && entry.action === 'create') {
+      const partyType: PartyType = entry.entity === 'customer' ? 'CUSTOMER' : 'BUYER';
+      const table = entry.entity === 'customer' ? 'customers' : 'buyers';
+      const depInvs = await findDependentInvoiceIds(txn, partyType, entry.entityId);
+      const depInvIds = new Set(depInvs.map((i) => i.id));
+
+      // Delete any payments belonging to those dependent bills
+      const payOutboxRows = await txn.getAllAsync<{ id: string; payload_json: string }>(
+        "SELECT id, payload_json FROM sync_outbox WHERE entity = 'payment' AND action = 'create'",
+      );
+      for (const p of payOutboxRows) {
+        const parsed = JSON.parse(p.payload_json) as { invoiceId?: string };
+        if (parsed.invoiceId && depInvIds.has(parsed.invoiceId)) {
+          await txn.runAsync('DELETE FROM sync_outbox WHERE id = ?', [p.id]);
+        }
+      }
+      for (const inv of depInvs) {
+        await txn.runAsync('DELETE FROM payments WHERE invoice_id = ?', [inv.id]);
+        await txn.runAsync('DELETE FROM invoice_items WHERE invoice_id = ?', [inv.id]);
+        await txn.runAsync('DELETE FROM invoices WHERE id = ?', [inv.id]);
+        await txn.runAsync(
+          "DELETE FROM sync_outbox WHERE entity = 'invoice' AND entity_id = ?",
+          [inv.id],
+        );
+      }
+      await txn.runAsync(`DELETE FROM ${table} WHERE id = ?`, [entry.entityId]);
+    } else if (entry.entity === 'invoice' && entry.action === 'create') {
+      const payOutboxRows = await txn.getAllAsync<{ id: string; payload_json: string }>(
+        "SELECT id, payload_json FROM sync_outbox WHERE entity = 'payment' AND action = 'create'",
+      );
+      for (const p of payOutboxRows) {
+        const parsed = JSON.parse(p.payload_json) as { invoiceId?: string };
+        if (parsed.invoiceId === entry.entityId) {
+          await txn.runAsync('DELETE FROM sync_outbox WHERE id = ?', [p.id]);
+        }
+      }
+      await txn.runAsync('DELETE FROM payments WHERE invoice_id = ?', [entry.entityId]);
+      await txn.runAsync('DELETE FROM invoice_items WHERE invoice_id = ?', [entry.entityId]);
+      await txn.runAsync('DELETE FROM invoices WHERE id = ?', [entry.entityId]);
+    } else if (entry.entity === 'payment' && entry.action === 'create') {
+      const payload = JSON.parse(entry.payloadJson) as { invoiceId?: string; amount?: number };
+      await txn.runAsync('DELETE FROM payments WHERE id = ?', [entry.entityId]);
+      if (
+        (entry.status === 'PENDING' || entry.status === 'IN_FLIGHT') &&
+        payload.invoiceId &&
+        typeof payload.amount === 'number'
+      ) {
+        const inv = await txn.getFirstAsync<{ total_amount: number; paid_amount: number }>(
+          'SELECT total_amount, paid_amount FROM invoices WHERE id = ?',
+          [payload.invoiceId],
+        );
+        if (inv) {
+          const nextPaid = Math.max(0, inv.paid_amount - Math.trunc(payload.amount));
+          const nextRem = Math.max(0, inv.total_amount - nextPaid);
+          await txn.runAsync(
+            'UPDATE invoices SET paid_amount = ?, remaining_amount = ? WHERE id = ?',
+            [nextPaid, nextRem, payload.invoiceId],
+          );
+        }
+      }
+    } else if (entry.entity === 'product' && entry.action === 'create') {
+      await txn.runAsync('DELETE FROM products WHERE id = ?', [entry.entityId]);
+    } else if (entry.entity === 'expense' && entry.action === 'create') {
+      await txn.runAsync('DELETE FROM expenses WHERE id = ?', [entry.entityId]);
+    }
+
+    await txn.runAsync('DELETE FROM sync_outbox WHERE id = ?', [outboxId]);
+  });
+}
+
+async function applySingleUnsyncedEntryOnExecutor(
   txn: SqlExecutor,
   entry: OutboxEntryRow,
 ): Promise<void> {
@@ -1086,42 +1502,67 @@ async function applySinglePendingEntryOnExecutor(
       ],
     );
 
-    const nextPaid = inv.paid_amount + amount;
-    const nextRemaining = Math.max(0, inv.total_amount - nextPaid);
-    await txn.runAsync(
-      'UPDATE invoices SET paid_amount = ?, remaining_amount = ?, updated_at = ? WHERE id = ?',
-      [nextPaid, nextRemaining, now, invoiceId],
-    );
+    const isPending = entry.status === 'PENDING' || entry.status === 'IN_FLIGHT';
+    if (isPending) {
+      const nextPaid = inv.paid_amount + amount;
+      const nextRemaining = Math.max(0, inv.total_amount - nextPaid);
+      await txn.runAsync(
+        'UPDATE invoices SET paid_amount = ?, remaining_amount = ?, updated_at = ? WHERE id = ?',
+        [nextPaid, nextRemaining, now, invoiceId],
+      );
+    }
   }
 }
 
 export async function reapplyPendingOutboxOnExecutor(txn: SqlExecutor): Promise<void> {
-  const pending = await listOutboxEntries(txn, 'PENDING');
-  const priority = (entry: OutboxEntryRow): number => {
-    if (
-      ['customer', 'buyer', 'product', 'expense'].includes(entry.entity) &&
-      (entry.action === 'create' || entry.action === 'update')
-    ) {
-      return 1;
+  const allEntries = await listOutboxEntries(txn);
+  const toReapply = allEntries.filter((entry) => {
+    if (entry.status === 'PENDING' || entry.status === 'IN_FLIGHT') return true;
+    // Conflicted / rejected bills & payments (and unsynced created parties for those bills) stay visible on phone!
+    if (entry.entity === 'invoice' && entry.action === 'create') return true;
+    if (entry.entity === 'payment' && entry.action === 'create') return true;
+    if ((entry.entity === 'customer' || entry.entity === 'buyer') && entry.action === 'create') {
+      return true;
     }
-    if (entry.entity === 'invoice' && entry.action === 'create') return 2;
-    if (entry.entity === 'payment' && entry.action === 'create') return 3;
-    return 4;
-  };
-  const sorted = [...pending].sort(
-    (a, b) => priority(a) - priority(b) || a.createdAt.localeCompare(b.createdAt),
+    return false;
+  });
+
+  const sorted = [...toReapply].sort(
+    (a, b) => syncOperationPriority(a) - syncOperationPriority(b) || a.createdAt.localeCompare(b.createdAt),
   );
   for (const entry of sorted) {
-    await applySinglePendingEntryOnExecutor(txn, entry);
+    await applySingleUnsyncedEntryOnExecutor(txn, entry);
   }
+}
+
+function findSnapshotUpdatedAt(
+  snapshot: SyncSnapshot,
+  entity: OutboxEntity,
+  entityId: string,
+): string | null {
+  if (entity === 'customer') {
+    return snapshot.customers.find((c) => c.id === entityId)?.updatedAt ?? null;
+  }
+  if (entity === 'buyer') {
+    return snapshot.buyers.find((b) => b.id === entityId)?.updatedAt ?? null;
+  }
+  if (entity === 'product') {
+    return snapshot.products.find((p) => p.id === entityId)?.updatedAt ?? null;
+  }
+  if (entity === 'expense') {
+    return snapshot.expenses.find((e) => e.id === entityId)?.updatedAt ?? null;
+  }
+  return null;
 }
 
 /**
  * Atomically:
  * 1. Deletes outbox rows ONLY for `"applied"` results; marks `"conflict"` / `"rejected"` in Needs Attention.
- * 2. Replaces local business tables with the authoritative desktop snapshot.
- * 3. Advances monotonic mobile bill number floor (`bill_seq_<PREFIX>`).
- * 4. Reapplies any remaining `PENDING` outbox changes so offline work is never erased.
+ * 2. Recovers any unreturned `IN_FLIGHT` rows back to `PENDING`.
+ * 3. Updates `baseUpdatedAt` for any `PENDING` edits/deletes made while the old version was in-flight.
+ * 4. Replaces local business tables with the authoritative desktop snapshot.
+ * 5. Advances monotonic mobile bill number floor (`bill_seq_<PREFIX>`).
+ * 6. Reapplies `PENDING` changes and visible conflicted/rejected bills & payments.
  */
 export async function applySyncResponseAtomically(
   db: SqlDatabase,
@@ -1133,8 +1574,17 @@ export async function applySyncResponseAtomically(
   const now = nowIso();
 
   await db.withTransactionAsync(async (txn) => {
+    const appliedEntities = new Set<string>();
+
     for (const res of response.results) {
+      const targetRow = await txn.getFirstAsync<{ entity: string; entity_id: string }>(
+        'SELECT entity, entity_id FROM sync_outbox WHERE id = ?',
+        [res.opId],
+      );
       if (res.status === 'applied') {
+        if (targetRow) {
+          appliedEntities.add(`${targetRow.entity}:${targetRow.entity_id}`);
+        }
         await txn.runAsync('DELETE FROM sync_outbox WHERE id = ?', [res.opId]);
         appliedCount += 1;
       } else {
@@ -1146,6 +1596,35 @@ export async function applySyncResponseAtomically(
           [nextStatus, res.message, now, res.opId],
         );
         attentionCount += 1;
+      }
+    }
+
+    await txn.runAsync(
+      "UPDATE sync_outbox SET status = 'PENDING', updated_at = ? WHERE status = 'IN_FLIGHT'",
+      [now],
+    );
+
+    // If an in-flight op applied on server while a newer edit/delete was queued offline,
+    // advance the queued op's `baseUpdatedAt` to the newly returned server `updatedAt`.
+    if (appliedEntities.size > 0) {
+      const remainingPending = await listOutboxEntries(txn, 'PENDING');
+      for (const pending of remainingPending) {
+        if (
+          (pending.action === 'update' || pending.action === 'delete') &&
+          appliedEntities.has(`${pending.entity}:${pending.entityId}`)
+        ) {
+          const freshUpdatedAt = findSnapshotUpdatedAt(
+            response.snapshot,
+            pending.entity,
+            pending.entityId,
+          );
+          if (freshUpdatedAt) {
+            await txn.runAsync(
+              'UPDATE sync_outbox SET base_updated_at = ?, updated_at = ? WHERE id = ?',
+              [freshUpdatedAt, now, pending.id],
+            );
+          }
+        }
       }
     }
 

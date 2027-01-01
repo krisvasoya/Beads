@@ -15,7 +15,6 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { openMobileDatabase, type SqlDatabase } from './src/db/driver';
 import {
-  applySyncResponseAtomically,
   createExpenseOffline,
   createInvoiceOffline,
   createPartyOffline,
@@ -24,10 +23,14 @@ import {
   deletePartyOffline,
   deleteProductOffline,
   dismissOutboxEntry,
+  getConflictComparison,
   getOutboxCounts,
+  inspectDiscardImpact,
   listOutboxEntries,
-  preparePendingSyncOperations,
   recordPaymentOffline,
+  recoverInFlightOutbox,
+  resolveConflictKeepLaptop,
+  resolveConflictKeepMine,
   retryOutboxEntry,
   updateExpenseOffline,
   updatePartyOffline,
@@ -54,7 +57,7 @@ import { NewBillScreen } from './src/screens/NewBillScreen';
 import { PartiesScreen } from './src/screens/PartiesScreen';
 import { PartyDetailScreen } from './src/screens/PartyDetailScreen';
 import { ProductsScreen } from './src/screens/ProductsScreen';
-import { formatSyncErrorText, SyncScreen } from './src/screens/SyncScreen';
+import { formatSyncErrorText, SyncScreen, type AttentionViewItem } from './src/screens/SyncScreen';
 import {
   loadLanguagePreference,
   loadPairingConfig,
@@ -69,7 +72,8 @@ import {
   type AppLanguage,
   type ThemeMode,
 } from './src/services/pairingStore';
-import { pingDesktop, SyncClientError, syncWithDesktop } from './src/services/syncClient';
+import { pingDesktop, SyncClientError } from './src/services/syncClient';
+import { appSyncCoordinator } from './src/services/syncCoordinator';
 import { DARK_PALETTE, LIGHT_PALETTE } from './src/theme/tokens';
 import type {
   CreateOfflineInvoiceInput,
@@ -77,7 +81,6 @@ import type {
   ExpenseFormInput,
   InvoiceDetailData,
   InvoiceListRow,
-  OutboxEntryRow,
   PartyDetailData,
   PartyFormInput,
   PartySummaryRow,
@@ -127,7 +130,7 @@ function MainApp() {
   const [syncing, setSyncing] = useState(false);
   const [checkingPing, setCheckingPing] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
-  const [attentionEntries, setAttentionEntries] = useState<OutboxEntryRow[]>([]);
+  const [attentionItems, setAttentionItems] = useState<AttentionViewItem[]>([]);
   const [syncBanner, setSyncBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null,
   );
@@ -171,32 +174,33 @@ function MainApp() {
       currentT: ReturnType<typeof getTranslations>,
       silentOnError: boolean,
     ) => {
+      if (appSyncCoordinator.isRunning()) {
+        return;
+      }
       setSyncing(true);
       try {
-        const operations = await preparePendingSyncOperations(database);
-        const response = await syncWithDesktop(cfg.ip, cfg.port, token, operations);
-        const { attentionCount } = await applySyncResponseAtomically(
-          database,
-          response,
-          cfg.prefix,
-        );
-        const updatedConfig: StoredPairingConfig = {
-          ...cfg,
-          shopName: response.snapshot.profile.shopName || cfg.shopName,
-          lastSyncAt: response.snapshot.generatedAt,
-        };
-        await savePairingConfig(database, updatedConfig);
-        setPairing(updatedConfig);
+        const outcome = await appSyncCoordinator.runSync(database, cfg, token);
+        if (outcome.skippedAlreadyRunning) {
+          return;
+        }
+        if (outcome.latestSnapshot) {
+          setPairing({
+            ...cfg,
+            shopName: outcome.latestSnapshot.profile.shopName || cfg.shopName,
+            lastSyncAt: outcome.latestSnapshot.generatedAt,
+          });
+        }
         setDataRevision((r) => r + 1);
-        if (attentionCount > 0) {
+        if (outcome.attentionCount > 0) {
           setSyncBanner({
             type: 'error',
-            text: `${currentT.sync.needsAttentionTitle}: ${attentionCount}`,
+            text: `${currentT.sync.needsAttentionTitle}: ${outcome.attentionCount}`,
           });
         } else {
           setSyncBanner({ type: 'success', text: currentT.sync.syncSuccess });
         }
       } catch (err) {
+        setDataRevision((r) => r + 1);
         if (!silentOnError) {
           const message =
             err instanceof SyncClientError
@@ -218,6 +222,7 @@ function MainApp() {
       try {
         const database = await openMobileDatabase();
         await initializeDatabase(database);
+        await recoverInFlightOutbox(database);
         const [savedLang, savedTheme, savedPairing, savedToken] = await Promise.all([
           loadLanguagePreference(database),
           loadThemePreference(database),
@@ -286,6 +291,15 @@ function MainApp() {
         listOutboxEntries(db, 'REJECTED'),
       ]);
       if (!active) return;
+      const mergedAttention = [...conflicts, ...rejections];
+      const enrichedAttention: AttentionViewItem[] = await Promise.all(
+        mergedAttention.map(async (entry) => ({
+          entry,
+          comparison: await getConflictComparison(db, entry),
+          discardImpact: await inspectDiscardImpact(db, entry.id),
+        })),
+      );
+      if (!active) return;
       setProfile(prof);
       setDashboard(dash);
       setInvoices(invRows);
@@ -294,7 +308,7 @@ function MainApp() {
       setProducts(prodRows);
       setExpenses(expRows);
       setPendingCount(counts.pending);
-      setAttentionEntries([...conflicts, ...rejections]);
+      setAttentionItems(enrichedAttention);
     })();
     return () => {
       active = false;
@@ -504,6 +518,18 @@ function MainApp() {
     bumpRefresh();
   };
 
+  const handleKeepMine = async (outboxId: string) => {
+    if (!db) return;
+    await resolveConflictKeepMine(db, outboxId);
+    bumpRefresh();
+  };
+
+  const handleKeepLaptop = async (outboxId: string) => {
+    if (!db) return;
+    await resolveConflictKeepLaptop(db, outboxId);
+    bumpRefresh();
+  };
+
   const handleDismissOutbox = async (outboxId: string) => {
     if (!db) return;
     await dismissOutboxEntry(db, outboxId);
@@ -526,7 +552,7 @@ function MainApp() {
   };
 
   const shopTitle = profile?.shopName || pairing?.shopName || t.appName;
-  const totalOutboxBadge = pendingCount + attentionEntries.length;
+  const totalOutboxBadge = pendingCount + attentionItems.length;
 
   if (booting) {
     return (
@@ -594,13 +620,13 @@ function MainApp() {
               styles.headerIconBtn,
               {
                 backgroundColor:
-                  attentionEntries.length > 0
+                  attentionItems.length > 0
                     ? palette.bakiBg
                     : pairing && hasToken
                       ? palette.accentSoft
                       : palette.warningBg,
                 borderColor:
-                  attentionEntries.length > 0
+                  attentionItems.length > 0
                     ? palette.baki
                     : pairing && hasToken
                       ? palette.primary
@@ -610,7 +636,7 @@ function MainApp() {
           >
             <Ionicons
               name={
-                attentionEntries.length > 0
+                attentionItems.length > 0
                   ? 'alert-circle-outline'
                   : syncing
                     ? 'sync'
@@ -620,7 +646,7 @@ function MainApp() {
               }
               size={16}
               color={
-                attentionEntries.length > 0
+                attentionItems.length > 0
                   ? palette.baki
                   : pairing && hasToken
                     ? palette.accentText
@@ -738,7 +764,7 @@ function MainApp() {
             syncing={syncing}
             checkingPing={checkingPing}
             pendingCount={pendingCount}
-            attentionEntries={attentionEntries}
+            attentionItems={attentionItems}
             statusMessage={syncBanner}
             language={language}
             themeMode={themeMode}
@@ -747,6 +773,8 @@ function MainApp() {
             onPairQrRaw={handlePairQrRaw}
             onSyncNow={handleSyncNow}
             onTestPing={handleTestPing}
+            onKeepMine={handleKeepMine}
+            onKeepLaptop={handleKeepLaptop}
             onRetryOutbox={handleRetryOutbox}
             onDismissOutbox={handleDismissOutbox}
             onUnpair={handleUnpair}
@@ -792,7 +820,7 @@ function MainApp() {
                         styles.tabDot,
                         {
                           backgroundColor:
-                            attentionEntries.length > 0 ? palette.baki : palette.expense,
+                            attentionItems.length > 0 ? palette.baki : palette.expense,
                         },
                       ]}
                     />

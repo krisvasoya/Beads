@@ -40,6 +40,8 @@ export interface MobileTranslation {
     delete: string;
     add: string;
     optional: string;
+    notOnLaptop: string;
+    pendingSync: string;
   };
   dashboard: {
     title: string;
@@ -189,6 +191,13 @@ export interface MobileTranslation {
     rejectedBadge: string;
     retryBtn: string;
     dismissBtn: string;
+    myVersionLabel: string;
+    laptopVersionLabel: string;
+    deletedOnLaptop: string;
+    keepMineBtn: string;
+    keepLaptopBtn: string;
+    discardConfirmTitle: string;
+    discardConfirmAction: string;
     pendingUnpairPreserved: string;
     cancel: string;
     appearanceTitle: string;
@@ -245,6 +254,8 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
       delete: 'Delete',
       add: 'Add',
       optional: 'Optional',
+      notOnLaptop: 'Not on laptop',
+      pendingSync: 'Pending Sync',
     },
     dashboard: {
       title: 'Business Overview',
@@ -393,7 +404,14 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
       conflictBadge: 'CONFLICT',
       rejectedBadge: 'REJECTED',
       retryBtn: 'Retry on Next Sync',
-      dismissBtn: 'Discard Item',
+      dismissBtn: 'Discard',
+      myVersionLabel: 'My Phone',
+      laptopVersionLabel: 'Laptop',
+      deletedOnLaptop: 'Deleted on laptop',
+      keepMineBtn: 'Keep Mine',
+      keepLaptopBtn: "Keep Laptop's",
+      discardConfirmTitle: 'Confirm Discard',
+      discardConfirmAction: 'Discard Permanently',
       pendingUnpairPreserved: 'Unpaired. Pending offline changes were kept safely on this phone.',
       cancel: 'Cancel',
       appearanceTitle: 'Language & Appearance',
@@ -448,6 +466,8 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
       delete: 'કાઢી નાખો',
       add: 'ઉમેરો',
       optional: 'મરજિયાત',
+      notOnLaptop: 'લેપટોપ પર નથી (Not on laptop)',
+      pendingSync: 'સિંક બાકી',
     },
     dashboard: {
       title: 'વ્યવસાય સારાંશ',
@@ -597,6 +617,13 @@ export const mobileTranslations: Record<AppLanguage, MobileTranslation> = {
       rejectedBadge: 'અસ્વીકૃત (REJECTED)',
       retryBtn: 'ફરી પ્રયાસ કરો',
       dismissBtn: 'કાઢી નાખો',
+      myVersionLabel: 'મારો ફોન',
+      laptopVersionLabel: 'લેપટોપ',
+      deletedOnLaptop: 'લેપટોપ પરથી કાઢી નાખેલ',
+      keepMineBtn: 'મારું રાખો',
+      keepLaptopBtn: 'લેપટોપનું રાખો',
+      discardConfirmTitle: 'કાયમ માટે કાઢી નાખવું છે?',
+      discardConfirmAction: 'હા, કાઢી નાખો',
       pendingUnpairPreserved: 'અનપેર થયું. બાકી રહેલા ફેરફારો ફોનમાં સુરક્ષિત રાખેલ છે.',
       cancel: 'રદ કરો',
       appearanceTitle: 'ભાષા અને થીમ',

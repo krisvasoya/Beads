@@ -62,6 +62,8 @@ export function computeDashboardFromSnapshot(
         ...inv,
         partyName: party?.name ?? (isBuyer ? 'Buyer' : 'Customer'),
         partyPhone: party?.phone ?? null,
+        outboxStatus: null,
+        notOnLaptop: false,
       });
     }
   }
@@ -92,6 +94,8 @@ export function computeDashboardFromSnapshot(
         paymentDate: p.paymentDate,
         notes: p.notes,
         createdAt: p.createdAt,
+        outboxStatus: null,
+        notOnLaptop: false,
       };
     });
 

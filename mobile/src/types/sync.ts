@@ -10,7 +10,23 @@ export type OutboxEntity =
 
 export type OutboxAction = 'create' | 'update' | 'delete';
 
-export type OutboxStatus = 'PENDING' | 'CONFLICT' | 'REJECTED';
+export type OutboxStatus = 'PENDING' | 'IN_FLIGHT' | 'CONFLICT' | 'REJECTED';
+
+export interface ConflictComparison {
+  outboxId: string;
+  entity: OutboxEntity;
+  action: OutboxAction;
+  mineSummary: string;
+  laptopSummary: string | null;
+  laptopUpdatedAt: string | null;
+}
+
+export interface DiscardImpact {
+  outboxId: string;
+  dependentInvoicesCount: number;
+  dependentPaymentsCount: number;
+  summary: string;
+}
 
 export interface OutboxEntryRow {
   id: string;
@@ -140,6 +156,8 @@ export interface SnapshotPaymentRow {
   notes: string | null;
   createdAt: string;
   updatedAt: string;
+  outboxStatus?: OutboxStatus | null;
+  notOnLaptop?: boolean;
 }
 
 export interface SnapshotExpenseRow {
@@ -171,6 +189,8 @@ export interface SyncResponse {
 export interface InvoiceListRow extends SnapshotInvoiceRow {
   partyName: string;
   partyPhone: string | null;
+  outboxStatus?: OutboxStatus | null;
+  notOnLaptop?: boolean;
 }
 
 export interface InvoiceDetailData {
@@ -213,6 +233,8 @@ export interface RecentPaymentView {
   paymentDate: string;
   notes: string | null;
   createdAt: string;
+  outboxStatus?: OutboxStatus | null;
+  notOnLaptop?: boolean;
 }
 
 export interface DashboardSummaryData {

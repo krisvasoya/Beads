@@ -182,6 +182,11 @@ export function InvoiceDetailScreen({
                 tone={invoice.remainingAmount === 0 ? 'jama' : 'baki'}
                 palette={palette}
               />
+              {invoice.outboxStatus === 'CONFLICT' || invoice.outboxStatus === 'REJECTED' ? (
+                <StatusBadge label={t.common.notOnLaptop} tone="baki" palette={palette} />
+              ) : invoice.outboxStatus ? (
+                <StatusBadge label={t.common.pendingSync} tone="expense" palette={palette} />
+              ) : null}
             </View>
             <Text style={[styles.partyName, { color: palette.primary }]}>
               {invoice.partyName}
@@ -276,9 +281,16 @@ export function InvoiceDetailScreen({
         payments.map((pay) => (
           <Card key={pay.id} palette={palette} style={styles.payCard}>
             <View style={styles.payRow}>
-              <Text style={[styles.payDate, { color: palette.text }]}>
-                {formatDisplayDate(pay.paymentDate)}
-              </Text>
+              <View style={styles.invBadgeRow}>
+                <Text style={[styles.payDate, { color: palette.text }]}>
+                  {formatDisplayDate(pay.paymentDate)}
+                </Text>
+                {pay.outboxStatus === 'CONFLICT' || pay.outboxStatus === 'REJECTED' ? (
+                  <StatusBadge label={t.common.notOnLaptop} tone="baki" palette={palette} />
+                ) : pay.outboxStatus ? (
+                  <StatusBadge label={t.common.pendingSync} tone="expense" palette={palette} />
+                ) : null}
+              </View>
               <Text style={[styles.payAmt, { color: palette.jama }]}>
                 +{formatCurrency(pay.amount)}
               </Text>

@@ -146,6 +146,11 @@ export function InvoicesScreen({
                     tone="neutral"
                     palette={palette}
                   />
+                  {item.outboxStatus === 'CONFLICT' || item.outboxStatus === 'REJECTED' ? (
+                    <StatusBadge label={t.common.notOnLaptop} tone="baki" palette={palette} />
+                  ) : item.outboxStatus ? (
+                    <StatusBadge label={t.common.pendingSync} tone="expense" palette={palette} />
+                  ) : null}
                 </View>
                 <Text style={[styles.invTotal, { color: palette.text }]}>
                   {formatCurrency(item.totalAmount)}

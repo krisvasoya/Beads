@@ -1,4 +1,31 @@
-import type { OutboxEntryRow, SyncOperationInput } from '../types/sync';
+import type { OutboxAction, OutboxEntity, OutboxEntryRow, SyncOperationInput } from '../types/sync';
+
+export const MAX_SYNC_OPERATIONS = 500;
+
+/**
+ * Matches desktop `operation_priority` (`src-tauri/src/sync/ops.rs`):
+ * 1. customer/buyer/product/expense create or update
+ * 2. invoice create
+ * 3. payment create
+ * 4. deletes
+ */
+export function syncOperationPriority(entry: {
+  entity: OutboxEntity | string;
+  action: OutboxAction | string;
+}): number {
+  const entity = entry.entity.toLowerCase();
+  const action = entry.action.toLowerCase();
+  if (
+    (entity === 'customer' || entity === 'buyer' || entity === 'product' || entity === 'expense') &&
+    (action === 'create' || action === 'update')
+  ) {
+    return 1;
+  }
+  if (entity === 'invoice' && action === 'create') return 2;
+  if (entity === 'payment' && action === 'create') return 3;
+  if (action === 'delete') return 4;
+  return 5;
+}
 
 /**
  * Merges pending outbox changes into at most ONE operation per `(entity, entityId)`:
@@ -6,6 +33,7 @@ import type { OutboxEntryRow, SyncOperationInput } from '../types/sync';
  * - update + update -> update (keeps first baseUpdatedAt, latest payload)
  * - create + delete -> nothing (dropped)
  * - update + delete -> delete (keeps first baseUpdatedAt)
+ * Returns merged entries sorted in strict desktop dependency order.
  */
 export function mergePendingOutboxEntries(entries: OutboxEntryRow[]): OutboxEntryRow[] {
   const pendingOnly = entries
@@ -24,7 +52,6 @@ export function mergePendingOutboxEntries(entries: OutboxEntryRow[]): OutboxEntr
     }
 
     if (existing === null) {
-      // Previously cancelled by create + delete; a subsequent create starts fresh
       if (op.action === 'create') {
         mergedByKey.set(key, { ...op });
       }
@@ -68,16 +95,23 @@ export function mergePendingOutboxEntries(entries: OutboxEntryRow[]): OutboxEntr
       out.push(val);
     }
   }
-  return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return out.sort(
+    (a, b) => syncOperationPriority(a) - syncOperationPriority(b) || a.createdAt.localeCompare(b.createdAt),
+  );
 }
 
-export function outboxEntriesToSyncOperations(entries: OutboxEntryRow[]): SyncOperationInput[] {
-  return mergePendingOutboxEntries(entries).map((entry) => ({
-    opId: entry.id,
-    entity: entry.entity,
-    action: entry.action,
-    entityId: entry.entityId,
-    baseUpdatedAt: entry.baseUpdatedAt,
-    payload: JSON.parse(entry.payloadJson) as Record<string, unknown>,
-  }));
+export function outboxEntriesToSyncOperations(
+  entries: OutboxEntryRow[],
+  maxOperations: number = MAX_SYNC_OPERATIONS,
+): SyncOperationInput[] {
+  return mergePendingOutboxEntries(entries)
+    .slice(0, maxOperations)
+    .map((entry) => ({
+      opId: entry.id,
+      entity: entry.entity,
+      action: entry.action,
+      entityId: entry.entityId,
+      baseUpdatedAt: entry.baseUpdatedAt,
+      payload: JSON.parse(entry.payloadJson) as Record<string, unknown>,
+    }));
 }
